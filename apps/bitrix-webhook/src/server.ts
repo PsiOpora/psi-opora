@@ -488,7 +488,11 @@ interface WahaMessageEvent {
 		body?: string;
 		/** В групповых чатах — jid автора сообщения. */
 		participant?: string;
-		_data?: { notifyName?: string; pushName?: string };
+		_data?: {
+			notifyName?: string;
+			pushName?: string;
+			key?: { remoteJid?: string; remoteJidAlt?: string };
+		};
 		/** Только для event === "message.ack". */
 		ack?: number;
 		ackName?: string;
@@ -634,7 +638,15 @@ async function handleWahaWebhook(request: Request): Promise<Response> {
 	if (event.event !== "message") return Response.json({ ok: true });
 
 	const { session, payload } = event;
-	const chatId = payload?.from;
+	// WhatsApp перевёл аккаунты на LID-адресацию: входящие приходят с
+	// from=NNN@lid, а телефонный jid лежит в key.remoteJidAlt в формате
+	// NNN@s.whatsapp.net — конвертируем в привычный NNN@c.us, иначе такие
+	// сообщения молча отбрасываются проверкой ниже.
+	const rawFrom = payload?.from;
+	const lidAlt = payload?._data?.key?.remoteJidAlt;
+	const chatId = rawFrom?.endsWith("@lid")
+		? lidAlt?.replace(/@s\.whatsapp\.net$/, "@c.us")
+		: rawFrom;
 	const text = payload?.body?.trim();
 	const hasMedia = Boolean(payload?.hasMedia) && Boolean(payload?.media?.url);
 	const isAudio =
@@ -644,6 +656,12 @@ async function handleWahaWebhook(request: Request): Promise<Response> {
 	// fromMe: и собственные сообщения оператора (мы сами их отправили через
 	// sendText — Bitrix уже показал их в чате), и сообщения владельца номера
 	// с телефона — их дублировать в линию нечем идентифицировать, пропускаем.
+	if (rawFrom?.endsWith("@lid") && !chatId) {
+		console.warn(
+			`[waha-webhook] входящее от ${rawFrom} без remoteJidAlt — номер не восстановить, сообщение пропущено`,
+		);
+		return Response.json({ ok: true });
+	}
 	if (!session || !chatId || (!text && !hasMedia) || payload?.fromMe) {
 		return Response.json({ ok: true });
 	}
