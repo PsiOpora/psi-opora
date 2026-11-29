@@ -536,7 +536,12 @@ export function phoneFromJid(jid: string): string | null {
 
 /** "+7 999 123-45-67" → "79991234567@c.us" — первое сообщение по номеру из CRM. */
 export function jidFromPhone(phone: string): string {
-	return `${phone.replace(/\D/g, "")}@c.us`;
+	const digits = phone.replace(/\D/g, "");
+	// Российский внутренний формат "8 999 123-45-67" — тот же абонент, что +7:
+	// без нормализации jid "89xxxxxxxxx@c.us" указывает на несуществующий номер,
+	// и WAHA молча отправляет такие сообщения в никуда.
+	const normalized = digits.replace(/^8(?=\d{10}$)/, "7");
+	return `${normalized}@c.us`;
 }
 
 /** Номер текущей WAHA-сессии совпадает с номером, который ввёл оператор. */

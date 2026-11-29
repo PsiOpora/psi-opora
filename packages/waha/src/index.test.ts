@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { wahaSessionHealth, wahaSessionPhoneMatches } from "./index";
+import { jidFromPhone, wahaSessionHealth, wahaSessionPhoneMatches } from "./index";
 
 describe("wahaSessionHealth", () => {
 	test("returns error for a missing or failed session", () => {
@@ -58,5 +58,17 @@ describe("wahaSessionPhoneMatches", () => {
 				"+7 985 725-73-97",
 			),
 		).toBe(false);
+	});
+});
+
+describe("jidFromPhone", () => {
+	test("normalizes a Russian leading 8 to 7", () => {
+		expect(jidFromPhone("8 (985) 725-73-97")).toBe("79857257397@c.us");
+		expect(jidFromPhone("89857257397")).toBe("79857257397@c.us");
+	});
+
+	test("keeps international format untouched", () => {
+		expect(jidFromPhone("+7 985 725-73-97")).toBe("79857257397@c.us");
+		expect(jidFromPhone("+1 650 555 0100")).toBe("16505550100@c.us");
 	});
 });
