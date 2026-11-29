@@ -287,8 +287,14 @@ userId — так делает PyMax (`get_chat_id`), отдельного `CHAT
   конфигурация, HMAC-подпись) на `apps/bitrix-webhook/api/waha-webhook`,
   который пересылает его в линию через `imconnector.send.messages`
   (`user.phone` из jid — чтобы CRM-трекер привязал существующий контакт).
+  ⚠️ WhatsApp перевёл аккаунты на LID-адресацию: у входящих `payload.from`
+  — это `NNN@lid`, а телефонный jid лежит в `_data.key.remoteJidAlt`
+  (`NNN@s.whatsapp.net`). Обработчик конвертирует его в `NNN@c.us`; без
+  `remoteJidAlt` сообщение пропускается с warn в логе.
 - Ответ оператора: `apps/bitrix-webhook` определяет по `CONNECTOR`, что это
-  WhatsApp-линия, и синхронно вызывает `POST /api/sendText` WAHA.
+  WhatsApp-линия, и синхронно вызывает `POST /api/sendText` WAHA. Номера
+  нормализуются `jidFromPhone` (в т.ч. российская ведущая 8 → 7 — иначе
+  jid указывает на несуществующего абонента и сообщение молча теряется).
 
 **Настройка:**
 1. Поднимите контейнер (тот же сервер, что и `tg-userbot-worker`):
