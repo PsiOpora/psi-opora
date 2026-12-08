@@ -126,11 +126,19 @@ import {
 	resolveTelegramPersonalDialogUserId as _resolveTelegramPersonalDialogUserId,
 } from "./telegram-personal-dialog";
 import {
+	blockBotUsersForGroup as _blockBotUsersForGroup,
+	deleteClientDataForGroup as _deleteClientDataForGroup,
 	getBotUserProfile as _getBotUserProfile,
+	getBotUserProfilesForGroup as _getBotUserProfilesForGroup,
+	isBotUserBlocked as _isBotUserBlocked,
+	listBlockedBotUsers as _listBlockedBotUsers,
 	listBotUsersMissingAvatarUpload as _listBotUsersMissingAvatarUpload,
+	searchBotUsers as _searchBotUsers,
+	unblockBotUsersForGroup as _unblockBotUsersForGroup,
 	updateExistingBotUserPresence as _updateExistingBotUserPresence,
 	upsertBotUser as _upsertBotUser,
 	upsertBotUserPresence as _upsertBotUserPresence,
+	type BotUserBlockOperator,
 	type BotUserProfileEntry,
 } from "./bot-users";
 import {
@@ -217,7 +225,7 @@ export type {
 	NewBotMessage,
 } from "./bot-messages";
 export type { BotText } from "./bot-texts";
-export type { BotUser, BotUserProfileEntry, NewBotUser } from "./bot-users";
+export type { BotUser, BotUserBlockOperator, BotUserProfileEntry, NewBotUser } from "./bot-users";
 export * from "./broadcast";
 export type {
 	ClientIdentity,
@@ -506,8 +514,46 @@ export async function getBotUserProfile(messenger: string, userId: string) {
 	return _getBotUserProfile(db, messenger, userId);
 }
 
+export async function getBotUserProfilesForGroup(identities: ClientIdentity[]) {
+	return _getBotUserProfilesForGroup(db, identities);
+}
+
 export async function listBotUsersMissingAvatarUpload(messenger: string) {
 	return _listBotUsersMissingAvatarUpload(db, messenger);
+}
+
+export async function blockBotUsersForGroup(
+	identities: ClientIdentity[],
+	operator: BotUserBlockOperator,
+): Promise<void> {
+	return _blockBotUsersForGroup(db, identities, operator);
+}
+
+export async function unblockBotUsersForGroup(
+	identities: ClientIdentity[],
+): Promise<void> {
+	return _unblockBotUsersForGroup(db, identities);
+}
+
+export async function isBotUserBlocked(
+	messenger: string,
+	userId: string,
+): Promise<boolean> {
+	return _isBotUserBlocked(db, messenger, userId);
+}
+
+export async function listBlockedBotUsers() {
+	return _listBlockedBotUsers(db);
+}
+
+export async function searchBotUsers(query: string, limit?: number) {
+	return _searchBotUsers(db, query, limit);
+}
+
+export async function deleteClientDataForGroup(
+	identities: ClientIdentity[],
+): Promise<void> {
+	return _deleteClientDataForGroup(db, identities);
 }
 
 export async function getClientMessageStats(

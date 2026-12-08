@@ -78,6 +78,7 @@ export type {
 export type { MaxPersonalAccountView } from "./routers/max-personal";
 export type {
 	ClientGuideItem,
+	BlockedClientItem,
 	ClientListItem,
 	ClientMessageItem,
 	ClientNoteItem,

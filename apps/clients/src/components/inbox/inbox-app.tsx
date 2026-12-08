@@ -48,6 +48,11 @@ export function InboxApp() {
 	const [onlyAwaiting, setOnlyAwaiting] = useState(false);
 	const [tagFilter, setTagFilter] = useState<string | null>(null);
 	const [selected, setSelected] = useState<SelectedClient | null>(null);
+	const selectedRef = useRef<SelectedClient | null>(null);
+	const selectClient = useCallback((client: SelectedClient | null) => {
+		selectedRef.current = client;
+		setSelected(client);
+	}, []);
 	const [showProfile, setShowProfile] = useState(true);
 	const [notificationsOn, setNotificationsOn] = useState(false);
 
@@ -58,8 +63,8 @@ export function InboxApp() {
 		const reference = parseDialogReference(
 			new URLSearchParams(window.location.search),
 		);
-		if (reference) setSelected(reference);
-	}, []);
+		if (reference) selectClient(reference);
+	}, [selectClient]);
 
 	useEffect(() => {
 		const timer = setTimeout(
@@ -160,7 +165,7 @@ export function InboxApp() {
 				messenger: item.messenger,
 				userId: item.userId,
 			};
-			setSelected(reference);
+			selectClient(reference);
 			replaceDialogInCurrentUrl(reference);
 			if (!item.unread) return;
 			orpcClient.messages
@@ -173,7 +178,7 @@ export function InboxApp() {
 					);
 				});
 		},
-		[patchListCache],
+		[patchListCache, selectClient],
 	);
 
 	const handleAssigned = useCallback(
@@ -209,19 +214,25 @@ export function InboxApp() {
 	 * канонического клиента и обновляем список. */
 	const handleMerged = useCallback(
 		(primary: SelectedClient) => {
-			setSelected(primary);
+			selectClient(primary);
 			replaceDialogInCurrentUrl(primary);
 			refreshList();
 		},
-		[refreshList],
+		[refreshList, selectClient],
 	);
 
-	/** Диалог удалён из инбокса — закрываем его и сразу убираем строку из
+	/** Диалог удалён из инбокса — закрываем его, если он выбран, и убираем строку из
 	 * кэша списка, не дожидаясь следующего поллинга. */
 	const handleConversationDeleted = useCallback(
 		(deleted: SelectedClient) => {
-			setSelected(null);
-			clearDialogInCurrentUrl();
+			const current = selectedRef.current;
+			if (
+				current?.messenger === deleted.messenger &&
+				current.userId === deleted.userId
+			) {
+				selectClient(null);
+				clearDialogInCurrentUrl();
+			}
 			queryClient.setQueriesData<{ items: ClientListItem[] }>(
 				{ queryKey: orpc.messages.list.key() },
 				(old) =>
@@ -238,7 +249,7 @@ export function InboxApp() {
 			);
 			refreshList();
 		},
-		[queryClient, refreshList],
+		[queryClient, refreshList, selectClient],
 	);
 
 	const selectedClient = selected
@@ -427,6 +438,7 @@ export function InboxApp() {
 						operator={operator}
 						onTagsSaved={handleTagsSaved}
 						onMerged={handleMerged}
+						onDeleted={handleConversationDeleted}
 					/>
 				)}
 			</div>

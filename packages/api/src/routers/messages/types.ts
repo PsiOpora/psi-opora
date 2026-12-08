@@ -128,6 +128,12 @@ export interface ClientProfile {
 	messengerLastSeenAt: string | null;
 	presenceObservedAt: string | null;
 	lastSeenAt: string | null;
+	/** Клиент заблокирован оператором — боты игнорируют его сообщения
+	 * (см. block.ts). null — не заблокирован. */
+	/** Дата последней блокировки среди каналов группы, если есть. */
+	blockedAt: string | null;
+	partiallyBlocked: boolean;
+	blockedByOperatorName: string | null;
 	stats: {
 		totalCount: number;
 		inCount: number;
@@ -262,4 +268,18 @@ export interface MergeSuggestion {
 	/** same-contact — диалог привязан к тому же контакту CRM; same-phone — совпал номер телефона. */
 	reason: "same-contact" | "same-phone";
 	phone: string | null;
+}
+
+/** Строка списка заблокированных/найденных клиентов для страницы управления
+ * блокировками в дашборде (см. block.ts). blockedAt null у найденных через
+ * поиск, но ещё не заблокированных клиентов. */
+export interface BlockedClientItem {
+	messenger: InboxMessenger;
+	userId: string;
+	firstName: string | null;
+	lastName: string | null;
+	name: string | null;
+	username: string | null;
+	blockedAt: string | null;
+	blockedByOperatorName: string | null;
 }

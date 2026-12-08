@@ -1,6 +1,8 @@
 import { resolveBitrixApi } from "@psi-opora/bitrix-client";
+import { DB_TIMEOUT_MS, withTimeout } from "@psi-opora/bot-core/timeout";
 import {
 	insertBotMessage,
+	isBotUserBlocked,
 	listConnectedMaxPersonalAccounts,
 	type MaxPersonalAccount,
 	markMaxPersonalAccountError,
@@ -291,13 +293,31 @@ async function connectRuntime(runtime: AccountRuntime): Promise<void> {
 			void logOwnDeviceMessage(runtime.account, message);
 			return;
 		}
-		void logInboundMessage(
-			runtime.account,
-			message.chatId,
-			message.text,
-			message.messageId,
-		);
-		void relayInboundMessage(runtime.account, message);
+		// Заблокированные оператором клиенты игнорируются полностью: ни журнал,
+		// ни Открытая линия. Ошибка БД — fail-open, сообщения не теряем.
+		void (async () => {
+			try {
+				if (
+					await withTimeout(
+						isBotUserBlocked("max-personal", message.chatId),
+						DB_TIMEOUT_MS,
+						"isBotUserBlocked",
+					)
+				)
+					return;
+			} catch (err) {
+				console.error(
+					`[max-userbot-worker] не удалось проверить блокировку chat=${message.chatId}: ${(err as Error).message}`,
+				);
+			}
+			void logInboundMessage(
+				runtime.account,
+				message.chatId,
+				message.text,
+				message.messageId,
+			);
+			void relayInboundMessage(runtime.account, message);
+		})();
 	};
 	try {
 		client = await createUserbotClient(

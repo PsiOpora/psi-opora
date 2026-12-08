@@ -60,7 +60,7 @@ import {
 	withUserLock,
 } from "@psi-opora/bot-core";
 import { logger } from "@psi-opora/config";
-import { upsertBotFunnelEvent } from "@psi-opora/db/queries";
+import { isBotUserBlocked, upsertBotFunnelEvent } from "@psi-opora/db/queries";
 import { uploadMaxAvatar, uploadMaxMedia } from "./avatar-storage";
 import { type MaxMarkupElement, maxTextToMarkdown } from "./message-markdown";
 
@@ -413,6 +413,26 @@ export function createMaxBot({
 		const userId = ctx.user?.user_id;
 		return userId ? background.waitForOpenLine(chatKeyOf(userId)) : undefined;
 	};
+
+	// Заблокированные оператором клиенты (см. blockBotUsersForGroup в
+	// packages/db): апдейт игнорируется целиком — ни сценарий, ни пересылка
+	// в Открытую линию не выполняются. Ошибка БД не должна останавливать
+	// бота — в этом случае пропускаем сообщение.
+	bot.use(async (ctx, next) => {
+		const userId = ctx.user?.user_id;
+		if (!userId) return next();
+		try {
+			if (await isBotUserBlocked("max", String(userId))) {
+				log(`[block] игнорируем апдейт заблокированного user=${userId}`);
+				return;
+			}
+		} catch (err) {
+			console.error(
+				`[block] не удалось проверить блокировку user=${userId}: ${(err as Error).message}`,
+			);
+		}
+		return next();
+	});
 
 	// Сериализуем обработку апдейтов одного пользователя (см.
 	// @psi-opora/bot-core/utils/lock.ts) — без этого чтение и запись сессии

@@ -173,6 +173,7 @@
       "version": "0.0.1",
       "dependencies": {
         "@psi-opora/bitrix-client": "workspace:*",
+        "@psi-opora/bot-core": "workspace:*",
         "@psi-opora/db": "workspace:*",
         "@psi-opora/max-userbot": "workspace:*",
         "@psi-opora/telemetry": "workspace:*",
@@ -213,6 +214,7 @@
       "version": "0.0.1",
       "dependencies": {
         "@psi-opora/bitrix-client": "workspace:*",
+        "@psi-opora/bot-core": "workspace:*",
         "@psi-opora/db": "workspace:*",
         "@psi-opora/storage": "workspace:*",
         "@psi-opora/telemetry": "workspace:*",
