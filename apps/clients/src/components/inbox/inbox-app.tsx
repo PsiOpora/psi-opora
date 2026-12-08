@@ -427,6 +427,7 @@ export function InboxApp() {
 						operator={operator}
 						onTagsSaved={handleTagsSaved}
 						onMerged={handleMerged}
+						onDeleted={handleConversationDeleted}
 					/>
 				)}
 			</div>

@@ -46,6 +46,12 @@ export const botUsers = pgTable(
 		messengerLastSeenAt: timestamp("messenger_last_seen_at"),
 		/** Когда мы в последний раз получили presence от API мессенджера. */
 		presenceObservedAt: timestamp("presence_observed_at"),
+		/** Оператор заблокировал клиента: боты игнорируют его сообщения, в
+		 * Открытую линию они не пересылаются. Ставится на все каналы группы
+		 * identity (см. client-identity-links) разом. */
+		blockedAt: timestamp("blocked_at"),
+		blockedByOperatorId: text("blocked_by_operator_id"),
+		blockedByOperatorName: text("blocked_by_operator_name"),
 		lastSeenAt: timestamp("last_seen_at").defaultNow().notNull(),
 		updatedAt: timestamp("updated_at").defaultNow().notNull(),
 	},

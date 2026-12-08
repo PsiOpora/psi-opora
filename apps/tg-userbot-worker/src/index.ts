@@ -1,6 +1,8 @@
 import { resolveBitrixApi } from "@psi-opora/bitrix-client";
 import {
+	isBotUserBlocked,
 	listConnectedTelegramPersonalAccounts,
+	resolveTelegramPersonalDialogUserId,
 	markOutgoingBotMessagesRead,
 	markTelegramPersonalAccountError,
 	type TelegramPersonalAccount,
@@ -420,6 +422,23 @@ async function startAccountWorker(
 
 		listenForMessages(client, async (message) => {
 			if (message.chat.type !== "user") return;
+			// Заблокированные оператором клиенты игнорируются полностью:
+			// ни журнал, ни Открытая линия. Ключ диалога резолвим так же, как
+			// в journal.ts — иначе блокировка, поставленная из инбокса, не
+			// совпадёт по userId. Ошибка БД — fail-open, сообщения не теряем.
+			try {
+				const dialogUserId = await resolveTelegramPersonalDialogUserId(
+					String(message.sender.id),
+					account.connectorId,
+				);
+				if (await isBotUserBlocked("telegram-personal", dialogUserId)) {
+					return;
+				}
+			} catch (err) {
+				console.error(
+					`[tg-userbot-worker] не удалось проверить блокировку user=${message.sender.id}: ${(err as Error).message}`,
+				);
+			}
 			const caption = message.text;
 			// Фото/документ/видео — перезаливаем в наше S3, чтобы инбокс «Клиенты»
 			// показывал превью/ссылку на скачивание, а не молчал (голосовые для

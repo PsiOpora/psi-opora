@@ -1,6 +1,10 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, type Column, desc, eq, ilike, or, sql } from "drizzle-orm";
 import type { Database } from "../client.types";
+import { botConversations } from "../schema/bot-conversations";
+import { botMessages } from "../schema/bot-messages";
 import { botUsers } from "../schema/bot-users";
+import { clientIdentityLinks } from "../schema/client-identity-links";
+import { clientNotes } from "../schema/client-notes";
 
 export type BotUser = typeof botUsers.$inferSelect;
 export type NewBotUser = typeof botUsers.$inferInsert;
@@ -181,4 +185,187 @@ export async function getBotUserProfile(
 		.where(and(eq(botUsers.messenger, messenger), eq(botUsers.userId, userId)))
 		.limit(1);
 	return row ?? null;
+}
+
+export interface BotUserBlockOperator {
+	operatorId?: string;
+	operatorName?: string;
+}
+
+/**
+ * Блокирует клиента на всех каналах группы identity разом: боты проверяют
+ * blockedAt по своему (messenger,userId) одним запросом по PK, поэтому
+ * метка должна стоять на каждом канале группы, а не только на каноническом.
+ * Строки upsert'ятся — канал мог ещё не попасть в bot_users (например,
+ * объединён оператором до первого входящего сообщения в него).
+ */
+export async function blockBotUsersForGroup(
+	db: Database,
+	identities: { messenger: string; userId: string }[],
+	operator: BotUserBlockOperator,
+): Promise<void> {
+	if (!db || identities.length === 0) return;
+	const now = new Date();
+	const block = {
+		blockedAt: now,
+		blockedByOperatorId: operator.operatorId ?? null,
+		blockedByOperatorName: operator.operatorName ?? null,
+	};
+	await db
+		.insert(botUsers)
+		.values(
+			identities.map((identity) => ({
+				id: makeId(identity.messenger, identity.userId),
+				messenger: identity.messenger,
+				userId: identity.userId,
+				...block,
+			})),
+		)
+		.onConflictDoUpdate({
+			target: botUsers.id,
+			set: { ...block, updatedAt: sql`now()` },
+		});
+}
+
+/** Снимает блокировку со всех каналов группы identity. */
+export async function unblockBotUsersForGroup(
+	db: Database,
+	identities: { messenger: string; userId: string }[],
+): Promise<void> {
+	if (!db || identities.length === 0) return;
+	await db
+		.update(botUsers)
+		.set({
+			blockedAt: null,
+			blockedByOperatorId: null,
+			blockedByOperatorName: null,
+			updatedAt: sql`now()`,
+		})
+		.where(
+			or(
+				...identities.map((identity) =>
+					and(
+						eq(botUsers.messenger, identity.messenger),
+						eq(botUsers.userId, identity.userId),
+					),
+				),
+			),
+		);
+}
+
+/**
+ * Заблокирован ли клиент — горячий путь бота на каждое входящее сообщение,
+ * поэтому один запрос по PK. Каналы, привязанные к уже заблокированной
+ * группе ПОСЛЕ блокировки, метку не наследуют — их блокирует повторное
+ * действие оператора (в инбоксе видно, что клиент заблокирован не весь).
+ */
+export async function isBotUserBlocked(
+	db: Database,
+	messenger: string,
+	userId: string,
+): Promise<boolean> {
+	if (!db) return false;
+	const [row] = await db
+		.select({ blockedAt: botUsers.blockedAt })
+		.from(botUsers)
+		.where(eq(botUsers.id, makeId(messenger, userId)))
+		.limit(1);
+	return row?.blockedAt != null;
+}
+
+/** Все заблокированные клиенты, свежие первыми — для страницы управления
+ * блокировками в дашборде. */
+export async function listBlockedBotUsers(db: Database): Promise<BotUser[]> {
+	if (!db) return [];
+	return db
+		.select()
+		.from(botUsers)
+		.where(sql`${botUsers.blockedAt} is not null`)
+		.orderBy(desc(botUsers.blockedAt));
+}
+
+/** Поиск клиентов по имени/username/user_id — для ручной блокировки из
+ * дашборда, когда диалога в инбоксе ещё нет под рукой. */
+export async function searchBotUsers(
+	db: Database,
+	query: string,
+	limit = 20,
+): Promise<BotUser[]> {
+	if (!db) return [];
+	const trimmed = query.trim();
+	if (!trimmed) return [];
+	const pattern = `%${trimmed}%`;
+	return db
+		.select()
+		.from(botUsers)
+		.where(
+			or(
+				ilike(botUsers.firstName, pattern),
+				ilike(botUsers.lastName, pattern),
+				ilike(botUsers.name, pattern),
+				ilike(botUsers.username, pattern),
+				ilike(botUsers.userId, pattern),
+			),
+		)
+		.orderBy(desc(botUsers.lastSeenAt))
+		.limit(limit);
+}
+
+function identityPairs(
+	identities: { messenger: string; userId: string }[],
+	columns: { messenger: Column; userId: Column },
+) {
+	return or(
+		...identities.map((identity) =>
+			and(
+				eq(columns.messenger, identity.messenger),
+				eq(columns.userId, identity.userId),
+			),
+		),
+	);
+}
+
+/**
+ * Полное удаление клиента из нашей БД: профиль, история переписки, заметки,
+ * состояние инбокса и связи объединения каналов — по всей группе identity
+ * разом. В мессенджере у клиента и в Открытой линии Bitrix24 история
+ * остаётся (там её удалить нельзя) — диалог в линии закрывается отдельно
+ * на уровне API-роутера. Если клиент напишет снова, он заводится заново,
+ * как новый. Таблицы воронки/метрики/касаний намеренно не трогаем: это
+ * агрегатная аналитика, а не данные диалога.
+ */
+export async function deleteClientDataForGroup(
+	db: Database,
+	identities: { messenger: string; userId: string }[],
+): Promise<void> {
+	if (!db || identities.length === 0) return;
+
+	await db
+		.delete(clientNotes)
+		.where(identityPairs(identities, clientNotes));
+	await db
+		.delete(botMessages)
+		.where(identityPairs(identities, botMessages));
+	await db
+		.delete(botConversations)
+		.where(identityPairs(identities, botConversations));
+	// Связи объединения — в обе стороны: и где канал сам secondary, и где
+	// он был primary для других (иначе осиротевшие secondary резолвились бы
+	// в удалённый канал).
+	await db
+		.delete(clientIdentityLinks)
+		.where(
+			or(
+				identityPairs(identities, clientIdentityLinks),
+				or(
+					...identities.map((identity) =>
+						and(
+							eq(clientIdentityLinks.primaryMessenger, identity.messenger),
+							eq(clientIdentityLinks.primaryUserId, identity.userId),
+						),
+					),
+				),
+			),
+		);
+	await db.delete(botUsers).where(identityPairs(identities, botUsers));
 }

@@ -7,7 +7,14 @@ import {
 } from "./client-phone";
 import { crmLinks } from "./crm-links";
 import { crmLinksByDialog } from "./crm-links-by-dialog";
+import {
+	blockClient,
+	blockedClients,
+	searchClients,
+	unblockClient,
+} from "./block";
 import { deleteMessage } from "./delete";
+import { deleteClient } from "./delete-client";
 import { deleteConversation } from "./delete-conversation";
 import { edit } from "./edit";
 import { guideActivity } from "./guide-activity";
@@ -39,6 +46,11 @@ export const messagesRouter = router({
 	edit,
 	delete: deleteMessage,
 	deleteConversation,
+	blockClient,
+	unblockClient,
+	blockedClients,
+	searchClients,
+	deleteClient,
 	markRead,
 	assign,
 	mergeClients,
@@ -70,6 +82,7 @@ export type {
 	ClientGuideItem,
 	ClientListItem,
 	ClientMessageItem,
+	BlockedClientItem,
 	ClientNoteItem,
 	ClientProfile,
 	CrmContactLink,

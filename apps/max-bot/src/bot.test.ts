@@ -23,6 +23,7 @@ mock.module("@psi-opora/db/queries", () => ({
 	upsertBotFunnelEvent: () => Promise.resolve(),
 	upsertBitrixCrmLink: () => Promise.resolve(),
 	upsertBotUser: () => Promise.resolve(),
+	isBotUserBlocked: () => Promise.resolve(false),
 	getYandexMetrikaSettings: () => Promise.resolve(null),
 	getPostboxSettings: () => Promise.resolve(null),
 	saveYandexMetrikaMessengerVisitor,

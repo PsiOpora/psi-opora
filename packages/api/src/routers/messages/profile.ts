@@ -57,6 +57,8 @@ export const profile = bitrixProcedure
 				messengerLastSeenAt: user?.messengerLastSeenAt?.toISOString() ?? null,
 				presenceObservedAt: user?.presenceObservedAt?.toISOString() ?? null,
 				lastSeenAt: user?.lastSeenAt?.toISOString() ?? null,
+				blockedAt: user?.blockedAt?.toISOString() ?? null,
+				blockedByOperatorName: user?.blockedByOperatorName ?? null,
 				stats: {
 					totalCount: stats.totalCount,
 					inCount: stats.inCount,

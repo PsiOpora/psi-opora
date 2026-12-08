@@ -98,6 +98,18 @@ export const mergeClientsSchema = z.object({
 });
 export type MergeClientsInput = z.infer<typeof mergeClientsSchema>;
 
+export const blockClientSchema = z.object({
+	messenger: inboxMessengerSchema,
+	userId: z.string(),
+	operatorId: z.string().optional(),
+	operatorName: z.string().optional(),
+});
+export type BlockClientInput = z.infer<typeof blockClientSchema>;
+
+export const searchBotUsersSchema = z.object({
+	query: z.string().min(1),
+});
+export type SearchBotUsersInput = z.infer<typeof searchBotUsersSchema>;
 export const dismissMergeSuggestionSchema = z.object({
 	messenger: inboxMessengerSchema,
 	userId: z.string(),

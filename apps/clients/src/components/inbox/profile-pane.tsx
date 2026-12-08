@@ -11,6 +11,7 @@ import {
 	type UserIcon,
 } from "lucide-react";
 import { useEffect } from "react";
+import { BlockSection } from "@/components/inbox/block-section";
 import { ClientAvatar } from "@/components/inbox/client-avatar";
 import { CrmSection } from "@/components/inbox/crm-section";
 import { GuidesSection } from "@/components/inbox/guides-section";
@@ -81,12 +82,14 @@ export function ProfilePane({
 	operator,
 	onTagsSaved,
 	onMerged,
+	onDeleted,
 }: {
 	selected: SelectedClient;
 	client: ClientListItem | undefined;
 	operator: CurrentOperator | null;
 	onTagsSaved: (tags: string[]) => void;
 	onMerged: (primary: SelectedClient) => void;
+	onDeleted: (client: SelectedClient) => void;
 }) {
 	const { data, isLoading } = useQuery(
 		orpc.messages.profile.queryOptions({
@@ -274,6 +277,16 @@ export function ProfilePane({
 					value={formatFullDate(profile.stats.lastMessageAt)}
 				/>
 			</Section>
+
+			<Separator />
+
+			<BlockSection
+				selected={selected}
+				operator={operator}
+				blockedAt={profile.blockedAt}
+				blockedByOperatorName={profile.blockedByOperatorName}
+				onDeleted={onDeleted}
+			/>
 		</div>
 	);
 }

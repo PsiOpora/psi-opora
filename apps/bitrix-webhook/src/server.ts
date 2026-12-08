@@ -28,6 +28,7 @@ import {
 	resolveTelegramPersonalDialogUserId,
 	setWhatsappPersonalAccountStateBySession,
 	updateBotMessageStatus,
+	isBotUserBlocked,
 	upsertBotUser,
 	upsertBotUserPresence,
 } from "@psi-opora/db/queries";
@@ -667,6 +668,18 @@ async function handleWahaWebhook(request: Request): Promise<Response> {
 	}
 	// Группы и статусы в Открытую линию не тащим: чат линии — диалог 1:1.
 	if (!chatId.endsWith("@c.us")) return Response.json({ ok: true });
+
+	// Заблокированные оператором клиенты игнорируются полностью: ни журнал,
+	// ни Открытая линия. Ошибка БД не должна терять сообщения — fail-open.
+	try {
+		if (await isBotUserBlocked("whatsapp-personal", chatId)) {
+			return Response.json({ ok: true });
+		}
+	} catch (err) {
+		console.error(
+			`[waha-webhook] не удалось проверить блокировку ${chatId}: ${(err as Error).message}`,
+		);
+	}
 
 	const mediaFileName = payload?.media?.filename ?? "file";
 	const effectiveText =

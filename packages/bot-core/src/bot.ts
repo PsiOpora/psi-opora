@@ -1,4 +1,5 @@
 import { logger } from "@psi-opora/config";
+import { isBotUserBlocked } from "@psi-opora/db/queries";
 import type { Api, StorageAdapter } from "grammy";
 import { Bot, GrammyError, InlineKeyboard, InputFile, session } from "grammy";
 import { dispatchBookPreorderOutput } from "./scenario/book-preorder/dispatch";
@@ -462,6 +463,26 @@ export function createBot({
 		} catch (err) {
 			handleUpdateError(ctx, err);
 		}
+	});
+
+	// Заблокированные оператором клиенты (см. blockBotUsersForGroup в
+	// packages/db): апдейт игнорируется целиком — ни сценарий, ни пересылка
+	// в Открытую линию не выполняются, даже лок чата не берём. Ошибка БД
+	// не должна останавливать бота — в этом случае пропускаем сообщение.
+	bot.use(async (ctx, next) => {
+		const userId = ctx.from?.id;
+		if (userId === undefined) return next();
+		try {
+			if (await isBotUserBlocked("telegram", String(userId))) {
+				log(`[block] игнорируем апдейт заблокированного user=${userId}`);
+				return;
+			}
+		} catch (err) {
+			console.error(
+				`[block] не удалось проверить блокировку user=${userId}: ${describeError(err)}`,
+			);
+		}
+		return next();
 	});
 
 	// Сериализуем обработку апдейтов одного чата (см. utils/lock.ts) — без

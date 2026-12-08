@@ -1,6 +1,7 @@
 "use client";
 
 import {
+	BanIcon,
 	BarChart3Icon,
 	BotIcon,
 	DatabaseBackupIcon,
@@ -92,6 +93,11 @@ const NAV_GROUPS = [
 				icon: MessageSquareTextIcon,
 			},
 			{ href: "/settings/connectors", label: "Каналы ботов", icon: PlugIcon },
+			{
+				href: "/settings/blocked",
+				label: "Блокировки",
+				icon: BanIcon,
+			},
 			{ href: "/settings/ads", label: "Настройки", icon: SettingsIcon },
 			{
 				href: "/settings/metrika",
