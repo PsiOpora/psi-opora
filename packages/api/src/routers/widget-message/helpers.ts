@@ -354,7 +354,7 @@ export async function resolveWidgetContact(
 		getBitrixApi: () => Promise<BitrixApi | null>;
 	},
 ): Promise<{ contact: ResolvedContact } | { error: string }> {
-	if (!/^d+$/.test(input.id)) return { error: "Некорректный ID элемента CRM" };
+	if (!/^\d+$/.test(input.id)) return { error: "Некорректный ID элемента CRM" };
 	const api = await context.getBitrixApi();
 	if (!api) {
 		return { error: "Нет подключения к Битрикс24 — обновите страницу" };
