@@ -387,16 +387,18 @@ function maskPhone(phone: string): string {
 	return `${phone.slice(0, 4)}···${phone.slice(-2)}`;
 }
 
-/** ID личных чатов MAX, уже привязанных к контакту (см. persistWidgetCrmLinks). */
-async function listMaxPersonalChatIds(
+/** Альтернативные ключи диалога личного канала, уже привязанные к контакту
+ * (см. persistWidgetCrmLinks): телефон/username и канонический ID собеседника. */
+async function listPersonalHistoryUserIds(
 	memberId: string,
 	contactId: string,
+	messenger: "telegram-personal" | "max-personal",
 ): Promise<string[]> {
 	try {
 		const portalKey = await resolveBitrixPortalKey(memberId);
 		const links = await listBitrixCrmLinksByContactIds(portalKey, [contactId]);
 		return links
-			.filter((link) => link.messenger === "max-personal")
+			.filter((link) => link.messenger === messenger)
 			.map((link) => link.userId);
 	} catch {
 		return [];
@@ -517,11 +519,19 @@ export async function resolveContact(
 				messengerFields,
 			);
 			if (personalTarget) {
+				const historyUserIds = await listPersonalHistoryUserIds(
+					memberId,
+					contactId,
+					"telegram-personal",
+				);
 				for (const account of connectedAccounts) {
 					channels.push({
 						messenger: "telegram-personal",
 						userId: personalTarget.value,
 						personalTargetKind: personalTarget.kind,
+						historyUserIds: historyUserIds.filter(
+							(userId) => userId !== personalTarget.value,
+						),
 						lineId: account.openLineId,
 						connectorId: account.connectorId,
 						label: `Telegram (личный, ${maskPhone(account.phone)})`,
@@ -554,7 +564,11 @@ export async function resolveContact(
 				await listMaxPersonalAccounts(memberId).catch(() => [])
 			).filter((a) => a.status === "connected");
 			if (maxAccounts.length) {
-				const chatIds = await listMaxPersonalChatIds(memberId, contactId);
+				const chatIds = await listPersonalHistoryUserIds(
+					memberId,
+					contactId,
+					"max-personal",
+				);
 				for (const account of maxAccounts) {
 					channels.push({
 						messenger: "max-personal",
