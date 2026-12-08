@@ -60,7 +60,7 @@
     "@types/node": "26.6.6",
     "@types/ws": "^8.18.2",
     "drizzle-kit": "^0.31.11",
-    "tsdown": "^0.23.1",
+    "tsdown": "^0.23.7",
     "typescript": "7.0.2"
   }
 }
