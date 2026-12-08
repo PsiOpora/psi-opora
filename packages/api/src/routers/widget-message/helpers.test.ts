@@ -10,7 +10,7 @@ import {
 import type { BitrixApi } from "@psi-opora/bitrix-client";
 import * as bitrixClient from "@psi-opora/bitrix-client";
 import * as queries from "@psi-opora/db/queries";
-import { loadHistory, resolveContact } from "./helpers";
+import { loadHistory, resolveContact, resolveWidgetContact } from "./helpers";
 
 const memberId = "member-test";
 const contactId = "1001";
@@ -113,5 +113,31 @@ describe("resolveContact telegram-personal history aliases", () => {
 		expect(
 			new Set(listMessages.mock.calls.map(([, userId]) => userId)),
 		).toEqual(new Set([phone, canonicalTelegramUserId]));
+	});
+
+	test("resolveWidgetContact принимает числовой ID элемента CRM", async () => {
+		const result = await resolveWidgetContact(
+			{ entity: "deal", id: "2001" },
+			{ memberId, getBitrixApi: async () => api },
+		);
+
+		expect(result).toHaveProperty("contact");
+	});
+
+	test("resolveWidgetContact отклоняет нечисловой ID до обращения в Bitrix", async () => {
+		let bitrixCalled = false;
+		const result = await resolveWidgetContact(
+			{ entity: "deal", id: "abc" },
+			{
+				memberId,
+				getBitrixApi: async () => {
+					bitrixCalled = true;
+					return api;
+				},
+			},
+		);
+
+		expect(result).toEqual({ error: "Некорректный ID элемента CRM" });
+		expect(bitrixCalled).toBe(false);
 	});
 });
