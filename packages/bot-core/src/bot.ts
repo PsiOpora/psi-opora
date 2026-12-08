@@ -69,7 +69,7 @@ import {
 	createTelegramFetch,
 	resolveTelegramApiRoot,
 } from "./utils/telegram-proxy";
-import { logSlowUpdate, withTimeout } from "./utils/timeout";
+import { DB_TIMEOUT_MS, logSlowUpdate, withTimeout } from "./utils/timeout";
 import { upsertBotUserProfile } from "./utils/user-profile";
 import {
 	decodeStartParam,
@@ -473,7 +473,13 @@ export function createBot({
 		const userId = ctx.from?.id;
 		if (userId === undefined) return next();
 		try {
-			if (await isBotUserBlocked("telegram", String(userId))) {
+			if (
+				await withTimeout(
+					isBotUserBlocked("telegram", String(userId)),
+					DB_TIMEOUT_MS,
+					"isBotUserBlocked",
+				)
+			) {
 				log(`[block] игнорируем апдейт заблокированного user=${userId}`);
 				return;
 			}

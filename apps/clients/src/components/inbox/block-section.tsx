@@ -17,19 +17,21 @@ import { orpcClient } from "@/lib/orpc/client";
  * каналов разом (см. block.ts/delete-client.ts в packages/api).
  * Блокировка обратима: боты начинают игнорировать сообщения клиента,
  * переписка при этом сохраняется. Удаление — необратимо: стирает профиль,
- * историю, заметки и связи из нашей БД и закрывает диалоги в Открытых
- * линиях Bitrix24 (в мессенджере у клиента переписка остаётся).
+ * историю, заметки и связи из нашей БД и по возможности закрывает
+ * диалоги в Открытых линиях Bitrix24 (в мессенджере у клиента переписка остаётся).
  */
 export function BlockSection({
 	selected,
 	operator,
 	blockedAt,
+	partiallyBlocked,
 	blockedByOperatorName,
 	onDeleted,
 }: {
 	selected: SelectedClient;
 	operator: CurrentOperator | null;
 	blockedAt: string | null;
+	partiallyBlocked: boolean;
 	blockedByOperatorName: string | null;
 	onDeleted: (client: SelectedClient) => void;
 }) {
@@ -81,7 +83,7 @@ export function BlockSection({
 	const remove = () => {
 		if (
 			!window.confirm(
-				"Удалить клиента безвозвратно? Из базы исчезнут профиль, вся переписка, заметки и связи каналов, диалоги в Открытых линиях Bitrix24 будут закрыты. Переписка в самом мессенджере у клиента останется.",
+				"Удалить клиента безвозвратно? Из базы исчезнут профиль, вся переписка, заметки и связи каналов. Диалоги в Открытых линиях Bitrix24 будут закрыты по возможности. Переписка в самом мессенджере у клиента останется.",
 			)
 		)
 			return;
@@ -111,10 +113,11 @@ export function BlockSection({
 			{blockedAt ? (
 				<>
 					<p className="text-xs text-muted-foreground">
-						Клиент заблокирован
+						{partiallyBlocked
+							? "Заблокированы только некоторые каналы клиента"
+							: "Клиент заблокирован"}
 						{blockedByOperatorName ? ` — ${blockedByOperatorName}` : ""}.
-						Его сообщения игнорируются ботами и не попадают в Открытую
-						линию.
+						Сообщения из заблокированных каналов не попадают в Открытую линию.
 					</p>
 					<Button
 						type="button"
@@ -128,7 +131,8 @@ export function BlockSection({
 						Снять блокировку
 					</Button>
 				</>
-			) : (
+			) : null}
+			{(!blockedAt || partiallyBlocked) && (
 				<Button
 					type="button"
 					variant="outline"
@@ -138,7 +142,9 @@ export function BlockSection({
 					disabled={pending}
 				>
 					<BanIcon data-icon="inline-start" />
-					Заблокировать клиента
+					{partiallyBlocked
+						? "Заблокировать все каналы"
+						: "Заблокировать клиента"}
 				</Button>
 			)}
 

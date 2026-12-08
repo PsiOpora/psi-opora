@@ -284,6 +284,7 @@ export function ProfilePane({
 				selected={selected}
 				operator={operator}
 				blockedAt={profile.blockedAt}
+				partiallyBlocked={profile.partiallyBlocked}
 				blockedByOperatorName={profile.blockedByOperatorName}
 				onDeleted={onDeleted}
 			/>

@@ -1,4 +1,5 @@
 import { resolveBitrixApi } from "@psi-opora/bitrix-client";
+import { DB_TIMEOUT_MS, withTimeout } from "@psi-opora/bot-core/timeout";
 import {
 	isBotUserBlocked,
 	listConnectedTelegramPersonalAccounts,
@@ -426,17 +427,33 @@ async function startAccountWorker(
 			// ни журнал, ни Открытая линия. Ключ диалога резолвим так же, как
 			// в journal.ts — иначе блокировка, поставленная из инбокса, не
 			// совпадёт по userId. Ошибка БД — fail-open, сообщения не теряем.
-			try {
-				const dialogUserId = await resolveTelegramPersonalDialogUserId(
-					String(message.sender.id),
-					account.connectorId,
-				);
-				if (await isBotUserBlocked("telegram-personal", dialogUserId)) {
-					return;
+			const senderId = String(message.sender.id);
+			const checkBlocked = async (userId: string) => {
+				try {
+					return await withTimeout(
+						isBotUserBlocked("telegram-personal", userId),
+						DB_TIMEOUT_MS,
+						"isBotUserBlocked",
+					);
+				} catch (err) {
+					console.error(
+						`[tg-userbot-worker] не удалось проверить блокировку user=${userId}: ${(err as Error).message}`,
+					);
+					return false;
 				}
+			};
+			if (await checkBlocked(senderId)) return;
+			try {
+				const dialogUserId = await withTimeout(
+					resolveTelegramPersonalDialogUserId(senderId, account.connectorId),
+					DB_TIMEOUT_MS,
+					"resolveTelegramPersonalDialogUserId",
+				);
+				if (dialogUserId !== senderId && (await checkBlocked(dialogUserId)))
+					return;
 			} catch (err) {
 				console.error(
-					`[tg-userbot-worker] не удалось проверить блокировку user=${message.sender.id}: ${(err as Error).message}`,
+					`[tg-userbot-worker] не удалось определить ключ диалога user=${senderId}: ${(err as Error).message}`,
 				);
 			}
 			const caption = message.text;

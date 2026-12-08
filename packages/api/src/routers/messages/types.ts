@@ -130,7 +130,9 @@ export interface ClientProfile {
 	lastSeenAt: string | null;
 	/** Клиент заблокирован оператором — боты игнорируют его сообщения
 	 * (см. block.ts). null — не заблокирован. */
+	/** Дата последней блокировки среди каналов группы, если есть. */
 	blockedAt: string | null;
+	partiallyBlocked: boolean;
 	blockedByOperatorName: string | null;
 	stats: {
 		totalCount: number;

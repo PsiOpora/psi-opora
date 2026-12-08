@@ -1,5 +1,5 @@
 import {
-	getBotUserProfile,
+	getBotUserProfilesForGroup,
 	getClientMessageStatsForGroup,
 	listGroupIdentities,
 } from "@psi-opora/db/queries";
@@ -17,16 +17,19 @@ export const profile = bitrixProcedure
 	.input(clientThreadSchema)
 	.handler(async ({ input }): Promise<{ profile: ClientProfile }> => {
 		const identities = await listGroupIdentities(input.messenger, input.userId);
-		const primary = identities[0] ?? {
-			messenger: input.messenger,
-			userId: input.userId,
-		};
-		const secondaries = identities.slice(1);
+		const [primary, ...secondaries] = identities;
 
-		const [user, stats] = await Promise.all([
-			getBotUserProfile(primary.messenger, primary.userId),
+		const [users, stats] = await Promise.all([
+			getBotUserProfilesForGroup(identities),
 			getClientMessageStatsForGroup(identities),
 		]);
+
+		const user = users.find(
+			(row) =>
+				row.messenger === primary.messenger && row.userId === primary.userId,
+		);
+		const blockedUsers = users.filter((row) => row.blockedAt !== null);
+		const latestBlock = blockedUsers[0];
 
 		return {
 			profile: {
@@ -57,8 +60,10 @@ export const profile = bitrixProcedure
 				messengerLastSeenAt: user?.messengerLastSeenAt?.toISOString() ?? null,
 				presenceObservedAt: user?.presenceObservedAt?.toISOString() ?? null,
 				lastSeenAt: user?.lastSeenAt?.toISOString() ?? null,
-				blockedAt: user?.blockedAt?.toISOString() ?? null,
-				blockedByOperatorName: user?.blockedByOperatorName ?? null,
+				blockedAt: latestBlock?.blockedAt?.toISOString() ?? null,
+				partiallyBlocked:
+					blockedUsers.length > 0 && blockedUsers.length < identities.length,
+				blockedByOperatorName: latestBlock?.blockedByOperatorName ?? null,
 				stats: {
 					totalCount: stats.totalCount,
 					inCount: stats.inCount,

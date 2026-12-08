@@ -66,7 +66,7 @@ function formatDate(iso: string | null): string {
  * ботами во всех своих каналах (см. block.ts в packages/api), сообщения
  * не попадают в Открытые линии. Отсюда же клиента можно полностью удалить —
  * стираются профиль, переписка, заметки и связи каналов, диалоги в
- * Открытых линиях Bitrix24 закрываются.
+ * Открытых линиях Bitrix24 закрываются по возможности.
  */
 export default function BlockedClientsPage() {
 	const queryClient = useQueryClient();
@@ -124,6 +124,7 @@ export default function BlockedClientsPage() {
 	const blocked = blockedQuery.data?.clients ?? [];
 	const found = (searchQuery.data?.clients ?? []).filter(
 		(client) =>
+			!client.blockedAt &&
 			!blocked.some(
 				(b) => b.messenger === client.messenger && b.userId === client.userId,
 			),
@@ -168,12 +169,22 @@ export default function BlockedClientsPage() {
 							Ищем…
 						</div>
 					)}
+					{debouncedSearch && searchQuery.isError && (
+						<QueryError
+							message="Не удалось выполнить поиск"
+							fetching={searchQuery.isFetching}
+							retry={() => void searchQuery.refetch()}
+						/>
+					)}
 					{debouncedSearch &&
+						searchQuery.isSuccess &&
 						!searchQuery.isFetching &&
 						found.length === 0 && (
-							<p className="text-sm text-muted-foreground">Никого не найдено.</p>
+							<p className="text-sm text-muted-foreground">
+								Никого не найдено.
+							</p>
 						)}
-					{found.length > 0 && (
+					{debouncedSearch && searchQuery.isSuccess && found.length > 0 && (
 						<div className="flex flex-col divide-y rounded-lg border">
 							{found.map((client) => (
 								<div
@@ -214,14 +225,22 @@ export default function BlockedClientsPage() {
 			<Card>
 				<CardHeader>
 					<CardTitle>Заблокированные</CardTitle>
-					<CardDescription>
-						{blocked.length > 0
-							? `Сейчас заблокировано: ${blocked.length}`
-							: "Нет заблокированных клиентов"}
-					</CardDescription>
+					{blockedQuery.isSuccess && (
+						<CardDescription>
+							{blocked.length > 0
+								? `Сейчас заблокировано: ${blocked.length}`
+								: "Нет заблокированных клиентов"}
+						</CardDescription>
+					)}
 				</CardHeader>
 				<CardContent>
-					{blockedQuery.isLoading ? (
+					{blockedQuery.isError ? (
+						<QueryError
+							message="Не удалось загрузить список заблокированных"
+							fetching={blockedQuery.isFetching}
+							retry={() => void blockedQuery.refetch()}
+						/>
+					) : blockedQuery.isLoading ? (
 						<div className="flex items-center gap-2 text-sm text-muted-foreground">
 							<Loader2Icon className="size-4 animate-spin" />
 							Загружаем…
@@ -281,9 +300,9 @@ export default function BlockedClientsPage() {
 												<AlertDialogTitle>Удалить клиента?</AlertDialogTitle>
 												<AlertDialogDescription>
 													Из базы безвозвратно исчезнут профиль, вся переписка,
-													заметки и связи каналов клиента, диалоги в Открытых
-													линиях Bitrix24 будут закрыты. Переписка в самом
-													мессенджере у клиента останется.
+													заметки и связи каналов клиента. Диалоги в Открытых
+													линиях Bitrix24 будут закрыты по возможности.
+													Переписка в самом мессенджере у клиента останется.
 												</AlertDialogDescription>
 											</AlertDialogHeader>
 											<AlertDialogFooter>
@@ -307,6 +326,33 @@ export default function BlockedClientsPage() {
 					)}
 				</CardContent>
 			</Card>
+		</div>
+	);
+}
+
+function QueryError({
+	message,
+	fetching,
+	retry,
+}: {
+	message: string;
+	fetching: boolean;
+	retry: () => void;
+}) {
+	return (
+		<div className="flex items-center gap-2">
+			<p role="alert" className="text-sm text-destructive">
+				{message}
+			</p>
+			<Button
+				type="button"
+				variant="outline"
+				size="sm"
+				disabled={fetching}
+				onClick={retry}
+			>
+				Повторить
+			</Button>
 		</div>
 	);
 }

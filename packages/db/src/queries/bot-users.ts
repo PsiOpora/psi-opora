@@ -1,10 +1,21 @@
-import { and, type Column, desc, eq, ilike, or, sql } from "drizzle-orm";
+import {
+	and,
+	type Column,
+	desc,
+	eq,
+	ilike,
+	inArray,
+	or,
+	sql,
+} from "drizzle-orm";
 import type { Database } from "../client.types";
 import { botConversations } from "../schema/bot-conversations";
 import { botMessages } from "../schema/bot-messages";
 import { botUsers } from "../schema/bot-users";
 import { clientIdentityLinks } from "../schema/client-identity-links";
 import { clientNotes } from "../schema/client-notes";
+import { scheduledMessages } from "../schema/scheduled-messages";
+import type { ClientIdentity } from "./client-identity-links";
 
 export type BotUser = typeof botUsers.$inferSelect;
 export type NewBotUser = typeof botUsers.$inferInsert;
@@ -187,6 +198,24 @@ export async function getBotUserProfile(
 	return row ?? null;
 }
 
+/** Профили всех существующих каналов группы; свежие блокировки первыми среди заблокированных. */
+export async function getBotUserProfilesForGroup(
+	db: Database,
+	identities: ClientIdentity[],
+): Promise<BotUser[]> {
+	if (!db || identities.length === 0) return [];
+	return db
+		.select()
+		.from(botUsers)
+		.where(
+			inArray(
+				botUsers.id,
+				identities.map(({ messenger, userId }) => makeId(messenger, userId)),
+			),
+		)
+		.orderBy(desc(botUsers.blockedAt));
+}
+
 export interface BotUserBlockOperator {
 	operatorId?: string;
 	operatorName?: string;
@@ -295,6 +324,7 @@ export async function searchBotUsers(
 	const trimmed = query.trim();
 	if (!trimmed) return [];
 	const pattern = `%${trimmed}%`;
+	const username = trimmed.replace(/^@/, "");
 	return db
 		.select()
 		.from(botUsers)
@@ -303,7 +333,7 @@ export async function searchBotUsers(
 				ilike(botUsers.firstName, pattern),
 				ilike(botUsers.lastName, pattern),
 				ilike(botUsers.name, pattern),
-				ilike(botUsers.username, pattern),
+				username ? ilike(botUsers.username, `%${username}%`) : undefined,
 				ilike(botUsers.userId, pattern),
 			),
 		)
@@ -340,32 +370,40 @@ export async function deleteClientDataForGroup(
 ): Promise<void> {
 	if (!db || identities.length === 0) return;
 
-	await db
+	// Один SQL-запрос атомарен в PostgreSQL и не требует интерактивной
+	// транзакции, которую neon-http не поддерживает.
+	const notes = db
 		.delete(clientNotes)
 		.where(identityPairs(identities, clientNotes));
-	await db
+	const messages = db
 		.delete(botMessages)
 		.where(identityPairs(identities, botMessages));
-	await db
+	const conversations = db
 		.delete(botConversations)
 		.where(identityPairs(identities, botConversations));
-	// Связи объединения — в обе стороны: и где канал сам secondary, и где
-	// он был primary для других (иначе осиротевшие secondary резолвились бы
-	// в удалённый канал).
-	await db
-		.delete(clientIdentityLinks)
-		.where(
-			or(
-				identityPairs(identities, clientIdentityLinks),
-				or(
-					...identities.map((identity) =>
-						and(
-							eq(clientIdentityLinks.primaryMessenger, identity.messenger),
-							eq(clientIdentityLinks.primaryUserId, identity.userId),
-						),
-					),
-				),
-			),
-		);
-	await db.delete(botUsers).where(identityPairs(identities, botUsers));
+	const scheduled = db
+		.delete(scheduledMessages)
+		.where(identityPairs(identities, scheduledMessages));
+	// Связи объединения удаляем с обеих сторон: secondary и primary.
+	const links = db.delete(clientIdentityLinks).where(
+		or(
+			identityPairs(identities, clientIdentityLinks),
+			identityPairs(identities, {
+				messenger: clientIdentityLinks.primaryMessenger,
+				userId: clientIdentityLinks.primaryUserId,
+			}),
+		),
+	);
+	const profiles = db
+		.delete(botUsers)
+		.where(identityPairs(identities, botUsers));
+
+	await db.execute(sql`
+		WITH deleted_notes AS (${notes.getSQL()}),
+			deleted_messages AS (${messages.getSQL()}),
+			deleted_conversations AS (${conversations.getSQL()}),
+			deleted_scheduled AS (${scheduled.getSQL()}),
+			deleted_links AS (${links.getSQL()})
+		${profiles.getSQL()}
+	`);
 }

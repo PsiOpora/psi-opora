@@ -129,6 +129,7 @@ import {
 	blockBotUsersForGroup as _blockBotUsersForGroup,
 	deleteClientDataForGroup as _deleteClientDataForGroup,
 	getBotUserProfile as _getBotUserProfile,
+	getBotUserProfilesForGroup as _getBotUserProfilesForGroup,
 	isBotUserBlocked as _isBotUserBlocked,
 	listBlockedBotUsers as _listBlockedBotUsers,
 	listBotUsersMissingAvatarUpload as _listBotUsersMissingAvatarUpload,
@@ -511,6 +512,10 @@ export async function updateExistingBotUserPresence(
 
 export async function getBotUserProfile(messenger: string, userId: string) {
 	return _getBotUserProfile(db, messenger, userId);
+}
+
+export async function getBotUserProfilesForGroup(identities: ClientIdentity[]) {
+	return _getBotUserProfilesForGroup(db, identities);
 }
 
 export async function listBotUsersMissingAvatarUpload(messenger: string) {
