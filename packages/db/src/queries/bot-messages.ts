@@ -9,6 +9,7 @@ import {
 	isNotNull,
 	isNull,
 	lt,
+	ne,
 	or,
 	sql,
 } from "drizzle-orm";
@@ -437,6 +438,7 @@ export async function listBotMessages(
 	userId: string,
 	limit = 50,
 	connectorId?: string,
+	withExternalChatId = false,
 ): Promise<BotMessage[]> {
 	if (!db) return [];
 	return db
@@ -446,6 +448,7 @@ export async function listBotMessages(
 			and(
 				eq(botMessages.messenger, messenger),
 				eq(botMessages.userId, userId),
+				withExternalChatId ? ne(botMessages.externalChatId, "") : undefined,
 				...(connectorId ? [eq(botMessages.connectorId, connectorId)] : []),
 			),
 		)

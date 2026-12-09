@@ -1,7 +1,6 @@
 import { resolveBitrixPortalKey } from "@psi-opora/bitrix-client";
 import {
 	dismissMergeSuggestion as dismissMergeSuggestionInDb,
-	listGroupIdentities,
 	mergeClientIdentities,
 	resolveCanonicalIdentity,
 	unmergeClientIdentity,
@@ -22,20 +21,6 @@ export const mergeClients = bitrixProcedure
 		async ({
 			input,
 		}): Promise<{ primary: { messenger: InboxMessenger; userId: string } }> => {
-			const [sourceGroup, targetGroup] = await Promise.all([
-				listGroupIdentities(input.messenger, input.userId),
-				listGroupIdentities(input.intoMessenger, input.intoUserId),
-			]);
-			const targetMessengers = new Set(
-				targetGroup.map((identity) => identity.messenger),
-			);
-			if (
-				sourceGroup.some((identity) => targetMessengers.has(identity.messenger))
-			) {
-				throw new Error(
-					"Нельзя объединять два аккаунта одного мессенджера — ответ может уйти не в тот аккаунт",
-				);
-			}
 			const primary = await mergeClientIdentities({
 				messenger: input.messenger,
 				userId: input.userId,

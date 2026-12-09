@@ -58,6 +58,7 @@ export async function resolveTelegramPersonalDialogUserId(
 			candidate.userId,
 			1,
 			connectorId,
+			true, // Последнее сообщение с известным externalChatId.
 		);
 		if (
 			existing?.externalChatId === canonicalUserId &&

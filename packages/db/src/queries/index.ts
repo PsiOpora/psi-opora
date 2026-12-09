@@ -1,7 +1,7 @@
 /**
  * Node.js запросы к PostgreSQL. В k3s используется драйвер node-postgres.
  */
-import { db } from "../client";
+import { db, getTransactionalDatabase } from "../client";
 import {
 	getBitrixCrmLink as _getBitrixCrmLink,
 	listBitrixCrmLinksByContactIds as _listBitrixCrmLinksByContactIds,
@@ -668,7 +668,7 @@ export async function listGroupIdentities(
 export async function mergeClientIdentities(
 	entry: MergeClientIdentitiesEntry,
 ): Promise<ClientIdentity> {
-	return _mergeClientIdentities(db, entry);
+	return _mergeClientIdentities(await getTransactionalDatabase(), entry);
 }
 
 export async function unmergeClientIdentity(

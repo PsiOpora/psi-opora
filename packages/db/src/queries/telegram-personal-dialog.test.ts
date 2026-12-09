@@ -40,7 +40,20 @@ function makeQueries(rows: Message[]) {
 			crmLink("123456789"),
 			crmLink("79001234567"),
 		]) as unknown as typeof listBitrixCrmLinksByContactIds,
-		listMessages: mock(async () => rows) as unknown as typeof listBotMessages,
+		listMessages: mock<typeof listBotMessages>(
+			async (
+				_db,
+				_messenger,
+				_userId,
+				limit,
+				_connectorId,
+				withExternalChatId,
+			) =>
+				(withExternalChatId
+					? rows.filter((row) => row.externalChatId)
+					: rows
+				).slice(0, limit),
+		),
 	};
 }
 
@@ -55,12 +68,22 @@ describe("resolveTelegramPersonalDialogUserId", () => {
 		expect(result).toBe("79001234567");
 	});
 
+	test("новая запись без внешнего ID не отменяет подтверждение", async () => {
+		const result = await resolveTelegramPersonalDialogUserId(
+			db,
+			"123456789",
+			"connector-1",
+			makeQueries([message(null), message("123456789")]),
+		);
+		expect(result).toBe("79001234567");
+	});
+
 	test("не склеивает старый диалог, если он принадлежит другому Telegram ID", async () => {
 		const result = await resolveTelegramPersonalDialogUserId(
 			db,
 			"123456789",
 			"connector-1",
-			makeQueries([message("987654321")]),
+			makeQueries([message(null), message("987654321"), message("123456789")]),
 		);
 		expect(result).toBe("123456789");
 	});
