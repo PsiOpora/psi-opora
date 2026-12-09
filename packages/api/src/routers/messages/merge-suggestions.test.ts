@@ -66,9 +66,11 @@ beforeEach(() => {
 	);
 	spyOn(queries, "listBitrixCrmLinksByContactIds").mockImplementation(
 		async (portalKey, ids) =>
-			[link("telegram", "1", "42"), link("max", "2", "42")].filter(
-				(l) => l.portalKey === portalKey && ids.includes(l.contactId),
-			),
+			[
+				link("telegram", "1", "42"),
+				link("telegram", "3", "42"),
+				link("max", "2", "42"),
+			].filter((l) => l.portalKey === portalKey && ids.includes(l.contactId)),
 	);
 });
 afterEach(() => mock.restore());
@@ -92,6 +94,17 @@ describe("findMergeSuggestions", () => {
 				phone: null,
 			},
 		]);
+	});
+
+	test("не предлагает второй аккаунт того же мессенджера", async () => {
+		const result = await findMergeSuggestions(
+			null,
+			null,
+			"portal.test",
+			"telegram",
+			"1",
+		);
+		expect(result.some((s) => s.messenger === "telegram")).toBe(false);
 	});
 
 	test("не предлагает каналы, уже объединённые с клиентом", async () => {

@@ -170,6 +170,7 @@ export async function findMergeSuggestions(
 	if (!portalKey) return [];
 	const group = await listGroupIdentities(messenger, userId);
 	const groupKeys = new Set(group.map(identityKey));
+	const groupMessengers = new Set(group.map((identity) => identity.messenger));
 
 	const ownContactIds = await collectOwnContactIds(
 		api,
@@ -214,6 +215,7 @@ export async function findMergeSuggestions(
 			canonical.userId,
 		);
 		if (candidateGroup.some((i) => groupKeys.has(identityKey(i)))) continue;
+		if (candidateGroup.some((i) => groupMessengers.has(i.messenger))) continue;
 		if (candidateGroup.some((i) => dismissed.has(identityKey(i)))) continue;
 
 		const canonicalMessenger = inboxMessengerSchema.safeParse(

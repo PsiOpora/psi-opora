@@ -64,3 +64,11 @@ async function createDatabase(): Promise<Database> {
 }
 
 export const db: Database = await createDatabase();
+
+/** Neon HTTP does not support interactive transactions. */
+export async function getTransactionalDatabase(): Promise<Database> {
+	if (selectDbDriver(env.POSTGRES_URL) === "neon-http") {
+		return (await import("./client.ws")).db;
+	}
+	return db;
+}
