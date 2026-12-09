@@ -9,24 +9,35 @@ import { listBotMessages } from "./bot-messages";
  * Локальный ключ диалога для личного Telegram. Первое сообщение часто
  * отправляется по телефону или username, а MTProto-апдейты и Открытая линия
  * оперируют canonical user ID собеседника. Если оба ключа уже привязаны к
- * одному CRM-контакту и под старым ключом есть переписка этого же
- * номера-коннектора, продолжаем писать в старый диалог — иначе ответы
- * попадали бы в новый thread с числовым ID и не отображались в уже открытом
- * диалоге. Ошибка поиска пробрасывается: вызывающий код откладывает запись.
+ * одному CRM-контакту и переписка под старым ключом этого же
+ * номера-коннектора раньше резолвилась именно в этот canonical user ID,
+ * продолжаем писать в старый диалог — иначе ответы попадали бы в новый thread
+ * с числовым ID и не отображались в уже открытом диалоге. Если старый ключ
+ * резолвился в другой Telegram ID, это другой аккаунт, даже когда CRM-контакт
+ * совпадает. Ошибка поиска пробрасывается: вызывающий код откладывает запись.
  */
 export async function resolveTelegramPersonalDialogUserId(
 	db: Database,
 	canonicalUserId: string,
 	connectorId: string,
+	queries: {
+		getCrmLink: typeof getBitrixCrmLink;
+		listCrmLinksByContactIds: typeof listBitrixCrmLinksByContactIds;
+		listMessages: typeof listBotMessages;
+	} = {
+		getCrmLink: getBitrixCrmLink,
+		listCrmLinksByContactIds: listBitrixCrmLinksByContactIds,
+		listMessages: listBotMessages,
+	},
 ): Promise<string> {
-	const canonicalLink = await getBitrixCrmLink(
+	const canonicalLink = await queries.getCrmLink(
 		db,
 		"telegram-personal",
 		canonicalUserId,
 	);
 	if (!canonicalLink?.portalKey) return canonicalUserId;
 
-	const links = await listBitrixCrmLinksByContactIds(
+	const links = await queries.listCrmLinksByContactIds(
 		db,
 		canonicalLink.portalKey,
 		[canonicalLink.contactId],
@@ -41,7 +52,7 @@ export async function resolveTelegramPersonalDialogUserId(
 
 	let best: { userId: string; lastMessageAt: number } | null = null;
 	for (const candidate of candidates) {
-		const [existing] = await listBotMessages(
+		const [existing] = await queries.listMessages(
 			db,
 			"telegram-personal",
 			candidate.userId,
@@ -49,7 +60,7 @@ export async function resolveTelegramPersonalDialogUserId(
 			connectorId,
 		);
 		if (
-			existing &&
+			existing?.externalChatId === canonicalUserId &&
 			(!best || existing.createdAt.getTime() > best.lastMessageAt)
 		) {
 			best = {

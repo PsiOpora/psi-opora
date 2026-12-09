@@ -53,13 +53,15 @@ export function MergeSection({
 		}),
 	);
 
-	const candidates = (data?.items ?? []).filter(
-		(c) =>
-			!(c.messenger === selected.messenger && c.userId === selected.userId) &&
-			!linkedIdentities.some(
-				(l) => l.messenger === c.messenger && l.userId === c.userId,
-			),
+	const ownMessengers = new Set(
+		[selected, ...linkedIdentities].map((identity) => identity.messenger),
 	);
+	const candidates = (data?.items ?? []).filter((c) => {
+		const candidateMessengers = [c.messenger, ...c.linkedChannels];
+		return !candidateMessengers.some((messenger) =>
+			ownMessengers.has(messenger),
+		);
+	});
 
 	const invalidateAround = (identities: SelectedClient[]) =>
 		invalidateAroundMerge(queryClient, identities);

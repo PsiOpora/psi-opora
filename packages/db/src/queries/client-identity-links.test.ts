@@ -27,6 +27,21 @@ describe("resolveCanonicalIdentity", () => {
 		const result = await resolveCanonicalIdentity(db, "max", "2");
 		expect(result).toEqual({ messenger: "telegram", userId: "1" });
 	});
+
+	test("игнорирует устаревшую связку двух аккаунтов одного мессенджера", async () => {
+		const db = makeSelectDb([
+			{ primaryMessenger: "telegram-personal", primaryUserId: "79001234567" },
+		]);
+		const result = await resolveCanonicalIdentity(
+			db,
+			"telegram-personal",
+			"123456789",
+		);
+		expect(result).toEqual({
+			messenger: "telegram-personal",
+			userId: "123456789",
+		});
+	});
 });
 
 describe("mergeClientIdentities", () => {
@@ -40,6 +55,18 @@ describe("mergeClientIdentities", () => {
 				intoUserId: "1",
 			}),
 		).rejects.toThrow("Нельзя объединить клиента с самим собой");
+	});
+
+	test("бросает ошибку при объединении двух аккаунтов одного мессенджера", async () => {
+		const db = makeSelectDb([]);
+		await expect(
+			mergeClientIdentities(db, {
+				messenger: "telegram-personal",
+				userId: "123456789",
+				intoMessenger: "telegram-personal",
+				intoUserId: "79001234567",
+			}),
+		).rejects.toThrow(/одного мессенджера/);
 	});
 
 	test("бросает ошибку при развороте направления мержа", async () => {

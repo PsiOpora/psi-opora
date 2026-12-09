@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import type { Database } from "../client.types";
 import { clientIdentityLinks } from "../schema/client-identity-links";
 
@@ -32,7 +32,7 @@ export async function resolveCanonicalIdentity(
 		.from(clientIdentityLinks)
 		.where(eq(clientIdentityLinks.id, makeId(messenger, userId)))
 		.limit(1);
-	if (!row) return { messenger, userId };
+	if (!row || row.primaryMessenger === messenger) return { messenger, userId };
 	return { messenger: row.primaryMessenger, userId: row.primaryUserId };
 }
 
@@ -54,6 +54,7 @@ export async function listGroupIdentities(
 			and(
 				eq(clientIdentityLinks.primaryMessenger, primary.messenger),
 				eq(clientIdentityLinks.primaryUserId, primary.userId),
+				ne(clientIdentityLinks.messenger, clientIdentityLinks.primaryMessenger),
 			),
 		);
 	return [primary, ...secondaries];
@@ -91,6 +92,11 @@ export async function mergeClientIdentities(
 
 	if (sameIdentity(source, target)) {
 		throw new Error("Нельзя объединить клиента с самим собой");
+	}
+	if (source.messenger === target.messenger) {
+		throw new Error(
+			"Нельзя объединять два аккаунта одного мессенджера — ответ может уйти не в тот аккаунт",
+		);
 	}
 	if (!db) return target;
 
@@ -161,5 +167,10 @@ export async function listAllIdentityLinks(
 	db: Database,
 ): Promise<ClientIdentityLink[]> {
 	if (!db) return [];
-	return db.select().from(clientIdentityLinks);
+	return db
+		.select()
+		.from(clientIdentityLinks)
+		.where(
+			ne(clientIdentityLinks.messenger, clientIdentityLinks.primaryMessenger),
+		);
 }
