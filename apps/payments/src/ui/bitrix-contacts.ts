@@ -47,6 +47,10 @@ export async function getContactNames(
 /** Поиск по ID, телефону или фрагменту имени/фамилии. */
 export async function searchContacts(query: string): Promise<ContactInfo[]> {
 	const q = query.trim();
+	if (/^\d{1,9}$/.test(q)) {
+		const names = await getContactNames([q]);
+		return [{ id: q, name: names.get(q) ?? `Контакт ${q}` }];
+	}
 	const api = resolveBitrixApi(env.BITRIX_MEMBER_ID);
 	if (!q || !api) return [];
 	try {
@@ -66,10 +70,6 @@ export async function searchContacts(query: string): Promise<ContactInfo[]> {
 				id,
 				name,
 			}));
-		}
-		if (/^\d+$/.test(q)) {
-			const names = await getContactNames([q]);
-			return [...names].map(([id, name]) => ({ id, name }));
 		}
 		const rows = await api.call<RawContact[]>("crm.contact.list", {
 			filter: { LOGIC: "OR", "%NAME": q, "%LAST_NAME": q },

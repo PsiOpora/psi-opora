@@ -1,8 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 import { env } from "@psi-opora/config";
 import type { MiddlewareHandler } from "hono";
-import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { Hono } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { Layout } from "./layout";
 
 /**
@@ -60,7 +60,8 @@ authRoutes.post("/login", async (c) => {
 	setCookie(c, COOKIE, expected, {
 		httpOnly: true,
 		sameSite: "Strict",
-		secure: c.req.url.startsWith("https://"),
+		// За TLS-терминатором ориентируемся на публичный URL из конфигурации.
+		secure: !env.PAYMENTS_PUBLIC_URL?.startsWith("http://"),
 		path: "/",
 		maxAge: 60 * 60 * 24 * 14,
 	});

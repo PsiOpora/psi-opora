@@ -6,15 +6,41 @@ import {
 	upsertPaymentSettings,
 } from "@psi-opora/db/queries";
 import { Hono } from "hono";
+import { z } from "zod";
 import { KIND, parseRubles, rub } from "./format";
 import { Badge, Layout } from "./layout";
 
 export const catalogPages = new Hono();
 
-const optionalInt = (v: unknown): number | null => {
-	const n = Number(String(v ?? "").trim());
-	return Number.isInteger(n) && n > 0 ? n : null;
-};
+// Числовые поля каталога хранятся в PostgreSQL integer.
+const positiveInt = z.int32().positive();
+const optionalInt = z
+	.string()
+	.trim()
+	.default("")
+	.transform((value) =>
+		value === "" ? null : /^\d+$/.test(value) ? Number(value) : Number.NaN,
+	)
+	.pipe(positiveInt.nullable());
+
+const productForm = z.object({
+	id: z
+		.string()
+		.trim()
+		.regex(/^[a-z0-9-]+$/),
+	kind: z.enum(["package", "course"]),
+	name: z.string().trim().min(1),
+	price: z
+		.string()
+		.transform((value) => parseRubles(value) ?? Number.NaN)
+		.pipe(positiveInt),
+	sessionsCount: optionalInt,
+	validDays: optionalInt,
+	active: z
+		.literal("1")
+		.optional()
+		.transform((value) => value === "1"),
+});
 
 catalogPages.get("/products", async (c) => {
 	const [products, editing] = await Promise.all([
@@ -135,22 +161,15 @@ catalogPages.get("/products", async (c) => {
 });
 
 catalogPages.post("/products", async (c) => {
-	const body = await c.req.parseBody();
-	const id = String(body.id ?? "").trim();
-	const name = String(body.name ?? "").trim();
-	const price = parseRubles(String(body.price ?? ""));
-	if (!/^[a-z0-9-]+$/.test(id) || !name || price === null || price <= 0) {
-		return c.text("Проверьте код, название и цену", 400);
+	const parsed = productForm.safeParse(await c.req.parseBody({ all: true }));
+	if (!parsed.success) {
+		return c.text(
+			"Проверьте код, тип, название, цену, число сессий и срок",
+			400,
+		);
 	}
-	await upsertPaymentProduct({
-		id,
-		kind: body.kind === "course" ? "course" : "package",
-		name,
-		priceKopecks: price,
-		sessionsCount: optionalInt(body.sessionsCount),
-		validDays: optionalInt(body.validDays),
-		active: body.active === "1",
-	});
+	const { price, ...product } = parsed.data;
+	await upsertPaymentProduct({ ...product, priceKopecks: price });
 	return c.redirect("/ui/products");
 });
 

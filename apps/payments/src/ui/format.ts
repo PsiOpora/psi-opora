@@ -11,7 +11,9 @@ export function rub(kopecks: number): string {
 export function parseRubles(input: string): number | null {
 	const normalized = input.replace(/[\s ]/g, "").replace(",", ".");
 	if (!/^\d+(\.\d{1,2})?$/.test(normalized)) return null;
-	return Math.round(Number(normalized) * 100);
+	const [rubles, fraction = ""] = normalized.split(".");
+	const kopecks = Number(`${rubles}${fraction.padEnd(2, "0")}`);
+	return Number.isSafeInteger(kopecks) ? kopecks : null;
 }
 
 export function dateTime(date: Date | null | undefined): string {

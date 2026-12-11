@@ -61,13 +61,14 @@ export async function getPaymentStats(db: Database): Promise<PaymentStats> {
 		pendingPurchases: 0,
 	};
 	if (!db) return empty;
+	const unmatched = sql`${payments.matchStatus} = 'unmatched' and ${payments.status} <> 'refunded'`;
 	const [pay, pending] = await Promise.all([
 		db
 			.select({
 				total: sql<number>`coalesce(sum(${payments.amountKopecks}) filter (where ${payments.status} = 'paid' and ${payments.matchStatus} in ('matched', 'manual')), 0)`,
 				last30: sql<number>`coalesce(sum(${payments.amountKopecks}) filter (where ${payments.status} = 'paid' and ${payments.matchStatus} in ('matched', 'manual') and ${payments.paidAt} > now() - interval '30 days'), 0)`,
-				unmatchedCount: sql<number>`count(*) filter (where ${payments.matchStatus} = 'unmatched')`,
-				unmatchedSum: sql<number>`coalesce(sum(${payments.amountKopecks}) filter (where ${payments.matchStatus} = 'unmatched'), 0)`,
+				unmatchedCount: sql<number>`count(*) filter (where ${unmatched})`,
+				unmatchedSum: sql<number>`coalesce(sum(${payments.amountKopecks}) filter (where ${unmatched}), 0)`,
 			})
 			.from(payments),
 		db

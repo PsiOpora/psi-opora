@@ -39,12 +39,19 @@ const purchase = {
 };
 
 const assignPayment = mock(async () => null);
+const upsertPaymentProduct = mock(async (_product: unknown) => undefined);
+const env = {
+	PAYMENTS_ADMIN_TOKEN: "tok",
+	PAYMENTS_PUBLIC_URL: undefined as string | undefined,
+	BITRIX_MEMBER_ID: undefined,
+};
 
-mock.module("@psi-opora/config", () => ({
-	env: { PAYMENTS_ADMIN_TOKEN: "tok", BITRIX_MEMBER_ID: undefined },
-}));
+mock.module("@psi-opora/config", () => ({ env }));
 mock.module("@psi-opora/bitrix-client", () => ({
-	resolveBitrixApi: () => null,
+	resolveBitrixApi: () => ({
+		call: async (_method: string, params: { filter?: { ID?: string[] } }) =>
+			params.filter?.ID?.includes("456") ? [{ ID: "456", NAME: "Анна" }] : [],
+	}),
 }));
 mock.module("@psi-opora/db/queries", () => ({
 	getPaymentStats: async () => ({
@@ -81,7 +88,7 @@ mock.module("@psi-opora/db/queries", () => ({
 	createPurchase: async () => null,
 	getPaymentSettings: async () => null,
 	upsertPaymentSettings: async () => undefined,
-	upsertPaymentProduct: async () => undefined,
+	upsertPaymentProduct,
 	// process-payment.ts
 	getContactPaymentTotalsUnused: async () => null,
 	markPaymentBitrixSynced: async () => undefined,
@@ -116,12 +123,79 @@ test("вход: неверный токен отклонён, верный вы�
 	expect(bad.headers.get("location")).toBe("/ui/login?error=1");
 	expect(bad.headers.get("set-cookie")).toBeNull();
 
-	const ok = await ui.request("/ui/login", form("tok"));
+	const okForm = form("tok");
+	const ok = await ui.request("http://payments/ui/login", {
+		...okForm,
+		headers: { ...okForm.headers, "x-forwarded-proto": "http" },
+	});
 	expect(ok.headers.get("location")).toBe("/ui");
 	const cookie = ok.headers.get("set-cookie") ?? "";
 	expect(cookie).toContain("payments_session=tok");
 	expect(cookie).toContain("HttpOnly");
 	expect(cookie).toContain("SameSite=Strict");
+	expect(cookie).toContain("Secure");
+
+	env.PAYMENTS_PUBLIC_URL = "http://localhost:3030";
+	try {
+		const local = await ui.request("/ui/login", {
+			...okForm,
+			headers: { ...okForm.headers, "x-forwarded-proto": "https" },
+		});
+		expect(local.headers.get("set-cookie")).toContain("payments_session=tok");
+		expect(local.headers.get("set-cookie")).not.toContain("Secure");
+	} finally {
+		env.PAYMENTS_PUBLIC_URL = undefined;
+	}
+});
+
+test("поиск клиента по ID сохраняет ссылку даже без имени в Bitrix24", async () => {
+	for (const [id, name] of [
+		["123", "Контакт 123"],
+		["456", "Анна"],
+	]) {
+		const res = await ui.request(`/ui/clients?q=${id}`, authed);
+		expect(res.status).toBe(200);
+		expect(await res.text()).toContain(`href="/ui/clients/${id}">${name}</a>`);
+	}
+});
+
+test("форма каталога записывает пустые и целые поля и отклоняет ошибки", async () => {
+	const submit = (fields: Record<string, string>) =>
+		ui.request("/ui/products", {
+			method: "POST",
+			headers: {
+				...authed.headers,
+				"content-type": "application/x-www-form-urlencoded",
+			},
+			body: new URLSearchParams({
+				id: "pack5",
+				name: "Пакет",
+				kind: "package",
+				price: "0,01",
+				sessionsCount: "",
+				validDays: "30",
+				...fields,
+			}),
+		});
+	for (const fields of [
+		{ kind: "unknown" },
+		{ sessionsCount: "1.5" },
+		{ validDays: "0" },
+		{ validDays: "2147483648" },
+	]) {
+		expect((await submit(fields)).status).toBe(400);
+	}
+	expect(upsertPaymentProduct).not.toHaveBeenCalled();
+	expect((await submit({})).status).toBe(302);
+	expect(upsertPaymentProduct).toHaveBeenCalledWith({
+		id: "pack5",
+		kind: "package",
+		name: "Пакет",
+		priceKopecks: 1,
+		sessionsCount: null,
+		validDays: 30,
+		active: false,
+	});
 });
 
 test("сводка показывает цифры и предупреждение о неразобранных", async () => {
