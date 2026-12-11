@@ -3,7 +3,9 @@ import type { RedisClient } from "@psi-opora/bot-core";
 import {
 	getScenarioTexts,
 	removePendingStageDeal,
+	type ScenarioTexts,
 	setPendingStageDeal,
+	stageConsentWhatsappText,
 	toInlineKeyboard,
 } from "@psi-opora/bot-core";
 import type { MessengerButton } from "./messenger";
@@ -14,6 +16,9 @@ import {
 	DEAL_STAGE_IDS,
 	logReminderMessage,
 	resolveDirectBotTarget,
+	resolveWhatsappTarget,
+	sendReminderWhatsappMessageToTarget,
+	type WhatsappTarget,
 } from "./reminders/shared";
 
 // Стадия «Б/п консультация» — та же воронка/стадия, что отслеживают
@@ -22,6 +27,7 @@ const STAGE_ID = DEAL_STAGE_IDS[0];
 
 interface StageConsentContact {
 	IM?: Array<{ VALUE?: string; VALUE_TYPE?: string }>;
+	PHONE?: Array<{ VALUE?: string }>;
 }
 
 function sentFlagKey(dealId: number): string {
@@ -37,9 +43,10 @@ async function sendAndLog(
 	target: DirectBotTarget,
 	text: string,
 	buttons?: MessengerButton[][],
+	send: typeof sendMessengerMessage = sendMessengerMessage,
 ): Promise<void> {
 	try {
-		const externalId = await sendMessengerMessage(
+		const externalId = await send(
 			target.messenger,
 			target.userId,
 			text,
@@ -63,10 +70,18 @@ async function sendAndLog(
  * Если вебхук о смене стадии потерялся, сделку добирает крон
  * (sweepMissedStageConsents в stage-consent-sweep.ts).
  */
+export interface StageConsentTriggerDeps {
+	texts?: ScenarioTexts;
+	resolveWhatsapp?: typeof resolveWhatsappTarget;
+	sendBot?: typeof sendMessengerMessage;
+	sendWhatsapp?: typeof sendReminderWhatsappMessageToTarget;
+}
+
 export async function handleStageConsentTrigger(
 	api: BitrixApi,
 	redis: RedisClient,
 	dealId: number,
+	deps: StageConsentTriggerDeps = {},
 ): Promise<{ action: "sent" | "skip"; reason?: string }> {
 	const deal = await api.call<Record<string, unknown> | false>("crm.deal.get", {
 		id: dealId,
@@ -89,10 +104,31 @@ export async function handleStageConsentTrigger(
 			id: contactId,
 		},
 	);
-	const target = resolveDirectBotTarget(deal, contact);
-	if (!target) return { action: "skip", reason: "bot_target_not_found" };
+	const botTarget = resolveDirectBotTarget(deal, contact);
+	let cachedWhatsappTarget: WhatsappTarget | null | undefined;
+	const resolveWhatsapp = async (): Promise<WhatsappTarget | null> => {
+		if (cachedWhatsappTarget !== undefined) return cachedWhatsappTarget;
+		cachedWhatsappTarget = await (
+			deps.resolveWhatsapp ?? resolveWhatsappTarget
+		)(contact);
+		return cachedWhatsappTarget;
+	};
 
-	const texts = await getScenarioTexts();
+	// Клиенты CRM-формы часто ещё не писали Telegram/MAX-боту, поэтому у контакта
+	// нет IM-ID и бот физически не может начать с ними чат. Для них используем
+	// личный WhatsApp портала: согласие подтверждается текстовым ответом
+	// (см. handleStageConsentTextReply), а не inline-кнопкой.
+	if (!botTarget) {
+		let noTargetReason = "bot_target_not_found; whatsapp_target_not_found";
+		try {
+			if (await resolveWhatsapp()) noTargetReason = "";
+		} catch (error) {
+			noTargetReason = `bot_target_not_found; whatsapp_target_resolve_failed: ${(error as Error).message}`;
+		}
+		if (noTargetReason) return { action: "skip", reason: noTargetReason };
+	}
+
+	const texts = deps.texts ?? (await getScenarioTexts());
 	const buttons: MessengerButton[][] = toInlineKeyboard(
 		["stage_consent_agree"],
 		dealId,
@@ -107,16 +143,79 @@ export async function handleStageConsentTrigger(
 	});
 	if (claimed !== "OK") return { action: "skip", reason: "already_sent" };
 
-	await setPendingStageDeal(redis, target.messenger, target.userId, dealId);
-	try {
-		await sendAndLog(target, texts.stage_consent_text, buttons);
-	} catch (error) {
-		await removePendingStageDeal(
+	const sendWhatsappConsent = async (
+		whatsappTarget: WhatsappTarget,
+	): Promise<void> => {
+		await setPendingStageDeal(
 			redis,
-			target.messenger,
-			target.userId,
+			"whatsapp-personal",
+			whatsappTarget.jid,
 			dealId,
 		);
+		try {
+			const delivery = await (
+				deps.sendWhatsapp ?? sendReminderWhatsappMessageToTarget
+			)(whatsappTarget, stageConsentWhatsappText(texts));
+			if (delivery.status !== "sent") throw new Error(delivery.reason);
+		} catch (error) {
+			await removePendingStageDeal(
+				redis,
+				"whatsapp-personal",
+				whatsappTarget.jid,
+				dealId,
+			);
+			throw error;
+		}
+	};
+
+	try {
+		if (botTarget) {
+			await setPendingStageDeal(
+				redis,
+				botTarget.messenger,
+				botTarget.userId,
+				dealId,
+			);
+			try {
+				await sendAndLog(
+					botTarget,
+					texts.stage_consent_text,
+					buttons,
+					deps.sendBot,
+				);
+			} catch (botError) {
+				await removePendingStageDeal(
+					redis,
+					botTarget.messenger,
+					botTarget.userId,
+					dealId,
+				);
+				// Бот мог быть заблокирован клиентом после того, как его ID попал
+				// в контакт. Как и уведомления о консультации, не останавливаемся на
+				// этом канале, а пробуем личный WhatsApp портала.
+				let whatsappTarget: WhatsappTarget | null = null;
+				let whatsappReason = "whatsapp_target_not_found";
+				try {
+					whatsappTarget = await resolveWhatsapp();
+				} catch (error) {
+					whatsappReason = `whatsapp_target_resolve_failed: ${(error as Error).message}`;
+				}
+				if (!whatsappTarget) {
+					throw new Error(
+						`bot_send_failed: ${(botError as Error).message}; ${whatsappReason}`,
+					);
+				}
+				await sendWhatsappConsent(whatsappTarget);
+			}
+		} else {
+			const whatsappTarget = await resolveWhatsapp();
+			if (!whatsappTarget) throw new Error("whatsapp_target_not_found");
+			await sendWhatsappConsent(whatsappTarget);
+		}
+	} catch (error) {
+		// Без снятия флага временный сбой отправки навсегда блокировал повтор:
+		// крон видел already_sent, хотя клиент ничего не получил.
+		await redis.del(sentFlagKey(dealId));
 		throw error;
 	}
 
