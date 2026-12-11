@@ -140,7 +140,7 @@ export const yandexMetrikaDealVisitors = pgTable(
 export const yandexMetrikaMessengerVisitors = pgTable(
 	"yandex_metrika_messenger_visitors",
 	{
-		messenger: text("messenger", { enum: ["telegram", "max"] }).notNull(),
+		messenger: text("messenger", { enum: ["telegram", "max", "vk"] }).notNull(),
 		userId: text("user_id").notNull(),
 		clientId: text("client_id"),
 		yclid: text("yclid"),

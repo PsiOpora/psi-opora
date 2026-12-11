@@ -7,6 +7,7 @@ export const MESSENGER_META: Record<
 > = {
 	telegram: { label: "Telegram", short: "TG", dotClassName: "bg-sky-500" },
 	max: { label: "MAX", short: "MAX", dotClassName: "bg-violet-500" },
+	vk: { label: "VK", short: "VK", dotClassName: "bg-blue-600" },
 	"telegram-personal": {
 		label: "Telegram (личный)",
 		short: "TG личный",
@@ -27,6 +28,7 @@ export const MESSENGER_META: Record<
 export const MESSENGER_ORDER: InboxMessenger[] = [
 	"telegram",
 	"max",
+	"vk",
 	"telegram-personal",
 	"whatsapp-personal",
 	"max-personal",

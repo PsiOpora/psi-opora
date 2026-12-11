@@ -18,11 +18,12 @@ import { emailLists } from "../email-lists";
 export type OutreachChannel =
 	| "max_bot"
 	| "telegram_bot"
+	| "vk_bot"
 	| "max"
 	| "telegram"
 	| "whatsapp"
 	| "email";
-export type OutreachBotChannel = "max_bot" | "telegram_bot";
+export type OutreachBotChannel = "max_bot" | "telegram_bot" | "vk_bot";
 /** Личные номера — у них темп, лимиты и порядок в настройках рассылки. */
 export type OutreachMessengerChannel = Exclude<
 	OutreachChannel,

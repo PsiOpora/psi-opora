@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-**Пси-Опора** — a Turborepo/Bun monorepo integrating messengers (Telegram, MAX, WhatsApp) with Bitrix24 CRM. It runs official bots, personal-number userbots, a Bitrix24-embedded analytics dashboard, an operator inbox, and background job workers. Full domain documentation (in Russian) is in [README.md](README.md) — read it before making changes to the messenger↔Bitrix24 integration; it explains the four ways a conversation ends up in a Bitrix24 Open Line, the Yandex.Metrika offline-conversion flow, and known protocol limitations. This file only covers commands and cross-cutting architecture.
+**Пси-Опора** — a Turborepo/Bun monorepo integrating messengers (Telegram, MAX, VK, WhatsApp) with Bitrix24 CRM. It runs official bots, personal-number userbots, a Bitrix24-embedded analytics dashboard, an operator inbox, and background job workers. Full domain documentation (in Russian) is in [README.md](README.md) — read it before making changes to the messenger↔Bitrix24 integration; it explains the four ways a conversation ends up in a Bitrix24 Open Line, the Yandex.Metrika offline-conversion flow, and known protocol limitations. This file only covers commands and cross-cutting architecture.
 
 ## Commands
 
@@ -13,6 +13,7 @@ Package manager is **Bun** (`bun@1.4.5`, pinned in `packageManager`). Install wi
 ```bash
 bun run dev:tg          # apps/tg-bot (long polling)
 bun run dev:max         # apps/max-bot
+bun run dev:vk          # apps/vk-bot (webhook server)
 bun run dev:dashboard   # apps/dashboard (Next.js, Bitrix24 iframe app)
 bun run dev:clients     # apps/clients (operator inbox, Next.js)
 bun run dev:landing     # apps/landing — script exists but the app directory is currently absent from the repo
@@ -57,7 +58,7 @@ docker compose up -d waha
 ### Workspace layout
 
 - `apps/*` — deployables. Each has its own `Dockerfile` and is deployed independently (see `.github/workflows/deploy-k3s.yml`, which uses turbo's dependency graph to figure out which app images need rebuilding from a given commit).
-  - `tg-bot`, `max-bot` — official Bot API bots. `tg-bot` long-polls `getUpdates` (`src/polling.ts`, concurrent via `@grammyjs/runner`; run exactly one replica) and only serves a health check over HTTP; `max-bot` receives a webhook at `/api/webhook`.
+  - `tg-bot`, `max-bot`, `vk-bot` — official Bot API bots. `tg-bot` long-polls `getUpdates` (`src/polling.ts`, concurrent via `@grammyjs/runner`; run exactly one replica) and only serves a health check over HTTP; `max-bot` and `vk-bot` receive webhooks at `/api/webhook` (VK Callback API — must answer `confirmation` events with the community confirmation string and `ok` otherwise).
   - `dashboard` — Bitrix24 local app (Next.js, runs inside a Bitrix24 iframe): analytics, broadcasts, integration settings, connector registration widgets.
   - `clients` — operator inbox (Next.js): message history/reply UI outside Bitrix24 itself.
   - `bitrix-webhook` — receives Bitrix24 outgoing webhooks (operator replies, deal updates) and WAHA webhooks; serverless-friendly (no persistent connections).
@@ -65,7 +66,7 @@ docker compose up -d waha
   - `hatchet-worker` — runs the Hatchet job worker (thin wrapper calling `startHatchetWorker()` from `packages/jobs`) plus the in-process once-a-minute scheduled-messages ticker (`startScheduledMessagesTicker`). Hatchet Cloud has a daily run limit — don't add high-frequency crons there; poll in-process instead.
   - `tg-vercel-proxy` — Hono app on Vercel, reverse-proxying `api.telegram.org` while direct calls from the RU-hosted k3s cluster are unreliable. See `apps/tg-vercel-proxy/README.md`.
 - `packages/*` — shared libraries, workspace-referenced as `@psi-opora/*`.
-  - `bot-core` — shared bot scenario engine and CRM helper logic used by both `tg-bot` and `max-bot`.
+  - `bot-core` — shared bot scenario engine and CRM helper logic used by `tg-bot`, `max-bot` and `vk-bot`.
   - `bitrix-client` — OAuth client (`resolveBitrixApi`) for Bitrix24 methods that require full app context (as opposed to a simple incoming webhook).
   - `bitrix-webhook-api` — framework-agnostic handler for Bitrix24's `ONIMCONNECTORMESSAGEADD` outgoing webhook (form-urlencoded PHP-bracket payload), consumed by `apps/bitrix-webhook`.
   - `tg-userbot` — MTProto client wrapper (mtcute) for personal Telegram numbers; session/`api_hash` encrypted at rest (AES-256-GCM).

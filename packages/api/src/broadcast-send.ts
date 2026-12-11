@@ -1,7 +1,7 @@
 import type { BitrixApi } from "@psi-opora/bitrix-client";
 import type { Messenger } from "@psi-opora/jobs";
 
-export type BroadcastChannel = "auto" | "telegram" | "max";
+export type BroadcastChannel = "auto" | "telegram" | "max" | "vk";
 export type { Messenger };
 
 export interface BroadcastRecipient {
@@ -132,6 +132,7 @@ export function messengerByConnectorId(connectorId: string): Messenger | null {
 	const configured: Array<[string | undefined, Messenger]> = [
 		[process.env.TG_BITRIX_CONNECTOR_ID, "telegram"],
 		[process.env.MAX_BITRIX_CONNECTOR_ID, "max"],
+		[process.env.VK_BITRIX_CONNECTOR_ID, "vk"],
 	];
 	for (const [id, messenger] of configured) {
 		if (id?.trim().toLowerCase() === normalized) return messenger;
@@ -147,6 +148,7 @@ export function messengerByConnectorId(connectorId: string): Messenger | null {
 		return "telegram";
 	}
 	if (normalized === "max" || segments.includes("max")) return "max";
+	if (normalized === "vk" || segments.includes("vk")) return "vk";
 	return null;
 }
 
@@ -206,6 +208,12 @@ export function findTelegram(
 	return username ? { username } : null;
 }
 
+/** VK-данные: IM-поле от нашего бота (имол-запись Открытой линии). Нужен числовой ID. */
+export function findVkId(contact: RawContact): string | null {
+	const candidates = imValues(contact, "vk");
+	return candidates.find((value) => /^\d+$/.test(value)) ?? null;
+}
+
 /** MAX-данные: IM-поле от нашего бота, затем UF-поля. Нужен числовой ID. */
 export function findMaxId(
 	contact: RawContact,
@@ -224,7 +232,7 @@ type ResolvedMessenger =
 	| { messenger: Messenger; userId: string; reason?: undefined }
 	| { messenger: null; userId: null; reason: string };
 
-const NO_MESSENGER_REASON = "нет Telegram/MAX в контакте";
+const NO_MESSENGER_REASON = "нет Telegram/MAX/VK в контакте";
 
 function resolveMessenger(
 	contact: RawContact,
@@ -232,13 +240,21 @@ function resolveMessenger(
 	fields: MessengerFieldCodes,
 ): ResolvedMessenger {
 	const telegram =
-		channel !== "max" ? findTelegram(contact, fields.telegram) : null;
-	const maxId = channel !== "telegram" ? findMaxId(contact, fields.max) : null;
+		channel !== "max" && channel !== "vk"
+			? findTelegram(contact, fields.telegram)
+			: null;
+	const maxId =
+		channel !== "telegram" && channel !== "vk"
+			? findMaxId(contact, fields.max)
+			: null;
+	const vkId =
+		channel !== "telegram" && channel !== "max" ? findVkId(contact) : null;
 
 	if (telegram?.userId) {
 		return { messenger: "telegram", userId: telegram.userId };
 	}
 	if (maxId) return { messenger: "max", userId: maxId };
+	if (vkId) return { messenger: "vk", userId: vkId };
 	if (telegram?.username) {
 		return {
 			messenger: null,

@@ -86,9 +86,11 @@ function CampaignCard({ campaign }: { campaign: MarketingCampaignView }) {
 	const { data: usernames } = useBotUsernames();
 	const telegram = stripAt(usernames?.telegram ?? "");
 	const max = stripAt(usernames?.max ?? "");
+	const vk = stripAt(usernames?.vk ?? "");
 	const groups = buildCampaignLinks(campaign.code, campaign.sources, {
 		telegram,
 		max,
+		vk,
 	});
 
 	return (

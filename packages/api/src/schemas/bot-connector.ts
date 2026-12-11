@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const botMessengerSchema = z.enum(["telegram", "max"]);
+export const botMessengerSchema = z.enum(["telegram", "max", "vk"]);
 
 export const activateBotConnectorSchema = z.object({
 	messenger: botMessengerSchema,

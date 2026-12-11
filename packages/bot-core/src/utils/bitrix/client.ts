@@ -1,5 +1,13 @@
+/** Префикс env-переменных мессенджера: telegram → TG_*, max → MAX_*,
+ * vk → VK_* (с фолбэком на общую переменную без префикса). */
+export function messengerEnvPrefix(messenger: string): string {
+	if (messenger === "telegram") return "TG";
+	if (messenger === "vk") return "VK";
+	return "MAX";
+}
+
 export function getEnv(messenger: string, key: string): string | undefined {
-	const prefix = messenger === "telegram" ? "TG" : "MAX";
+	const prefix = messengerEnvPrefix(messenger);
 	return process.env[`${prefix}_${key}`] ?? process.env[key];
 }
 
@@ -18,7 +26,8 @@ export function getSourceId(messenger: string): string {
 }
 
 export function getSourceName(messenger: string): string {
-	const label = messenger === "telegram" ? "Telegram" : "MAX";
+	const label =
+		messenger === "telegram" ? "Telegram" : messenger === "vk" ? "VK" : "MAX";
 	return getEnv(messenger, "BITRIX_SOURCE_NAME") ?? `${label}-бот`;
 }
 

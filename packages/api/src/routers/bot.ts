@@ -4,6 +4,7 @@ import {
 	GUIDE_FILE_SIZE_KEY,
 	GUIDE_FILE_URL_KEY,
 	MAX_BOT_USERNAME_KEY,
+	VK_BOT_USERNAME_KEY,
 	SCENARIO_TEXT_DEFS,
 	TG_BOT_USERNAME_KEY,
 	getGuideFile,
@@ -32,6 +33,7 @@ import {
 const USERNAME_KEYS = {
 	telegram: TG_BOT_USERNAME_KEY,
 	max: MAX_BOT_USERNAME_KEY,
+	vk: VK_BOT_USERNAME_KEY,
 } as const;
 
 /** «@psiopora_bot» → «psiopora_bot»: заказчик копирует username вместе с «@». */
@@ -68,6 +70,7 @@ export const botRouter = router({
 		return {
 			telegram: normalizeUsername(record[TG_BOT_USERNAME_KEY]),
 			max: normalizeUsername(record[MAX_BOT_USERNAME_KEY]),
+			vk: normalizeUsername(record[VK_BOT_USERNAME_KEY]),
 		};
 	}),
 
@@ -82,6 +85,9 @@ export const botRouter = router({
 			}
 			if (input.max !== undefined) {
 				entries[MAX_BOT_USERNAME_KEY] = normalizeUsername(input.max);
+			}
+			if (input.vk !== undefined) {
+				entries[VK_BOT_USERNAME_KEY] = normalizeUsername(input.vk);
 			}
 			if (Object.keys(entries).length > 0) await saveBotTexts(entries);
 			return { ok: true };

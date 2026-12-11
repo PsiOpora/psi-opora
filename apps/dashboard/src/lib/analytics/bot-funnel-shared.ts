@@ -49,6 +49,7 @@ export const STEP_LABELS: Record<FunnelStep, string> = {
 export const MESSENGER_LABELS: Record<string, string> = {
 	telegram: "Telegram",
 	max: "MAX",
+	vk: "VK",
 	all: "Все мессенджеры",
 };
 
