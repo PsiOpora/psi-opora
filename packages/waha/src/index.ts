@@ -516,7 +516,9 @@ export async function wahaCheckNumberExists(
 	phone: string,
 ): Promise<{ exists: boolean; chatId: string | null }> {
 	const params = new URLSearchParams({
-		phone: phone.replace(/\D/g, ""),
+		// Та же нормализация российского внутреннего формата, что в jidFromPhone:
+		// иначе CRM-номер «8 999…» проверяется как несуществующий чужой номер.
+		phone: phone.replace(/\D/g, "").replace(/^8(?=\d{10}$)/, "7"),
 		session,
 	});
 	const res = await wahaFetch<

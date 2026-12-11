@@ -12,6 +12,7 @@ mock.module("../messenger", () => ({
 }));
 
 const {
+	canonicalWhatsappJid,
 	extractContactPhone,
 	resolveDirectBotTarget,
 	sendReminderWhatsappMessage,
@@ -81,6 +82,20 @@ describe("extractContactPhone", () => {
 				PHONE: [{ VALUE: "   " }, { VALUE: " +79219612671 " }],
 			}),
 		).toBe("+79219612671");
+	});
+});
+
+describe("canonicalWhatsappJid", () => {
+	it("приводит phone-jid WAHA к @c.us, а LID заменяет jid из телефона CRM", () => {
+		expect(
+			canonicalWhatsappJid("79991234567@s.whatsapp.net", "+79991234567"),
+		).toBe("79991234567@c.us");
+		expect(canonicalWhatsappJid("79991234567@c.us", "+79991234567")).toBe(
+			"79991234567@c.us",
+		);
+		expect(canonicalWhatsappJid("48207249834205@lid", "+79991234567")).toBe(
+			"79991234567@c.us",
+		);
 	});
 });
 

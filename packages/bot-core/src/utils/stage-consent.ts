@@ -89,6 +89,37 @@ export function isStageConsentAction(
 	return (STAGE_CONSENT_ACTIONS as readonly string[]).includes(value);
 }
 
+/** WhatsApp не показывает inline-кнопки бота, поэтому там просим ответить
+ * текстом. Markdown-ссылки превращаем в явные URL — WAHA отправляет plain text,
+ * иначе клиент увидел бы техническую разметку вместо ссылок. */
+export function stageConsentWhatsappText(texts: ScenarioTexts): string {
+	const plainText = texts.stage_consent_text.replace(
+		/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+		"$1: $2",
+	);
+	return `${plainText}\n\nЕсли вы согласны, отправьте в ответ слово «${texts.btn_stage_consent_agree}».`;
+}
+
+function normalizeConsentAnswer(value: string): string {
+	return value.toLocaleLowerCase("ru-RU").replace(/[«»"'`.,!?…\s]+/g, "");
+}
+
+/** Только явное утвердительное слово/кнопочный ярлык — произвольное «да» или
+ * часть обычной фразы не должны случайно стать юридическим согласием. */
+export function isStageConsentAffirmativeText(
+	text: string,
+	agreeLabel: string,
+): boolean {
+	const normalized = normalizeConsentAnswer(text);
+	return new Set([
+		normalizeConsentAnswer(agreeLabel),
+		"согласен",
+		"согласна",
+		"ясогласен",
+		"ясогласна",
+	]).has(normalized);
+}
+
 export const CONSENT_OFFER_FIELD = "UF_CRM_CONSENT_OFFER_DT";
 export const CONSENT_ADS_FIELD = "UF_CRM_CONSENT_ADS_DT";
 export const CONSENT_ADS_DECLINED_FIELD = "UF_CRM_CONSENT_ADS_DECLINED_DT";
@@ -343,4 +374,29 @@ export async function handleStageConsentClick(
 		replyText: texts.stage_consent_ads_declined,
 		resendAdsQuestion: shouldRetry,
 	};
+}
+
+/** Текстовый эквивалент единой кнопки «Согласен» для каналов без inline-кнопок
+ * (сейчас — личный WhatsApp через WAHA). Ответ принимается только если он
+ * относится к сделке, для которой уже отправлен запрос согласия. */
+export async function handleStageConsentTextReply(
+	redis: RedisClient,
+	messenger: string,
+	userId: number | string,
+	text: string,
+	texts: ScenarioTexts,
+): Promise<StageConsentClickResult | null> {
+	if (!isStageConsentAffirmativeText(text, texts.btn_stage_consent_agree)) {
+		return null;
+	}
+	const pendingDealId = await getPendingStageDeal(redis, messenger, userId);
+	if (!pendingDealId) return null;
+	return handleStageConsentClick(
+		redis,
+		messenger,
+		userId,
+		pendingDealId,
+		"stage_consent_agree",
+		texts,
+	);
 }

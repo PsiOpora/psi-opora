@@ -7,8 +7,11 @@ import {
 	CONSENT_OFFER_FIELD,
 	getPendingStageDeal,
 	handleStageConsentClick,
+	handleStageConsentTextReply,
+	isStageConsentAffirmativeText,
 	parseStageConsentPayload,
 	setPendingStageDeal,
+	stageConsentWhatsappText,
 	toInlineKeyboard,
 } from "./stage-consent";
 
@@ -429,4 +432,86 @@ describe("stage consent", () => {
 			expect(await getPendingStageDeal(redis(memory), "max", 7)).toBeNull();
 		},
 	);
+
+	test("whatsapp-текст превращает markdown-ссылки в URL и просит текстовый ответ", () => {
+		const text = stageConsentWhatsappText(DEFAULT_SCENARIO_TEXTS);
+
+		expect(text).not.toContain("[Публичной офертой]");
+		expect(text).toContain(
+			"Публичной офертой: https://psi-opora.ru/oferta-kurs-rod/",
+		);
+		expect(text).toContain(
+			`отправьте в ответ слово «${DEFAULT_SCENARIO_TEXTS.btn_stage_consent_agree}»`,
+		);
+	});
+
+	test.each(["Согласен", "согласна!", "  Я согласен  ", "«Согласен»"])(
+		"принимает явное текстовое согласие: %s",
+		(answer) => {
+			expect(
+				isStageConsentAffirmativeText(
+					answer,
+					DEFAULT_SCENARIO_TEXTS.btn_stage_consent_agree,
+				),
+			).toBe(true);
+		},
+	);
+
+	test.each(["да", "хорошо", "согласен получать", "не согласен"])(
+		"не принимает неоднозначный текст как согласие: %s",
+		(answer) => {
+			expect(
+				isStageConsentAffirmativeText(
+					answer,
+					DEFAULT_SCENARIO_TEXTS.btn_stage_consent_agree,
+				),
+			).toBe(false);
+		},
+	);
+
+	test("текстовое согласие из WhatsApp записывает оба согласия по pending-сделке", async () => {
+		const memory = new MemoryRedis();
+		await setPendingStageDeal(
+			redis(memory),
+			"whatsapp-personal",
+			"79990000000@c.us",
+			42,
+		);
+
+		const result = await handleStageConsentTextReply(
+			redis(memory),
+			"whatsapp-personal",
+			"79990000000@c.us",
+			"Я согласна",
+			DEFAULT_SCENARIO_TEXTS,
+		);
+
+		expect(result?.replyText).toBe(DEFAULT_SCENARIO_TEXTS.stage_consent_agreed);
+		expect(memory.outbox).toEqual([
+			expect.objectContaining({ dealId: 42, field: CONSENT_OFFER_FIELD }),
+			expect.objectContaining({ dealId: 42, field: CONSENT_ADS_FIELD }),
+		]);
+		expect(
+			await getPendingStageDeal(
+				redis(memory),
+				"whatsapp-personal",
+				"79990000000@c.us",
+			),
+		).toBeNull();
+	});
+
+	test("текстовое согласие без pending-сделки игнорируется", async () => {
+		const memory = new MemoryRedis();
+
+		const result = await handleStageConsentTextReply(
+			redis(memory),
+			"whatsapp-personal",
+			"79990000000@c.us",
+			"Согласен",
+			DEFAULT_SCENARIO_TEXTS,
+		);
+
+		expect(result).toBeNull();
+		expect(memory.outbox).toHaveLength(0);
+	});
 });

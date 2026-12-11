@@ -9,6 +9,8 @@ import {
 import {
 	consumeOperatorMirrorEcho,
 	createRedisClient,
+	getScenarioTexts,
+	handleStageConsentTextReply,
 	isRedisConfigured,
 	type RedisClient,
 } from "@psi-opora/bot-core";
@@ -537,6 +539,49 @@ function verifyHmac(rawBody: string, header: string | null): boolean {
 	return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/** В WhatsApp нет inline-callback кнопок бота: клиент подтверждает оферту
+ * обычным текстовым ответом. Обрабатываем его здесь, но само входящее
+ * сообщение всё равно журналируем и пересылаем в Открытую линию. */
+async function handleWhatsappStageConsentReply(params: {
+	sessionName: string;
+	connectorId: string;
+	chatId: string;
+	text?: string;
+}): Promise<void> {
+	if (!params.text || !operatorReplyRedis) return;
+	try {
+		const texts = await getScenarioTexts();
+		const consent = await handleStageConsentTextReply(
+			operatorReplyRedis,
+			"whatsapp-personal",
+			params.chatId,
+			params.text,
+			texts,
+		);
+		if (!consent) return;
+
+		const { id } = await wahaSendText(
+			params.sessionName,
+			params.chatId,
+			consent.replyText,
+		);
+		await insertBotMessage({
+			messenger: "whatsapp-personal",
+			userId: params.chatId,
+			direction: "out",
+			source: "reminder",
+			text: consent.replyText,
+			status: "sent",
+			externalId: id,
+			connectorId: params.connectorId,
+		});
+	} catch (err) {
+		console.error(
+			`[waha-webhook] не удалось обработать текстовое согласие ${params.chatId}: ${(err as Error).message}`,
+		);
+	}
+}
+
 async function handleWahaWebhook(request: Request): Promise<Response> {
 	const rawBody = await request.text();
 	if (!verifyHmac(rawBody, request.headers.get("x-webhook-hmac"))) {
@@ -769,6 +814,13 @@ async function handleWahaWebhook(request: Request): Promise<Response> {
 			`[waha-webhook] не удалось записать входящее сообщение в журнал: ${(err as Error).message}`,
 		);
 	}
+
+	await handleWhatsappStageConsentReply({
+		sessionName: account.sessionName,
+		connectorId: account.connectorId,
+		chatId,
+		text,
+	});
 
 	const api = resolveBitrixApi(account.memberId);
 	if (!api) {

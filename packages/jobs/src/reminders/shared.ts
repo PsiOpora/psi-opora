@@ -1,6 +1,10 @@
 import type { BitrixApi } from "@psi-opora/bitrix-client";
 import { env } from "@psi-opora/config";
-import { jidFromPhone, wahaSendText } from "@psi-opora/waha";
+import {
+	jidFromPhone,
+	wahaCheckNumberExists,
+	wahaSendText,
+} from "@psi-opora/waha";
 import {
 	type ContactIm,
 	type DirectBotTarget,
@@ -257,10 +261,22 @@ export function extractContactPhone(
 	return null;
 }
 
-interface WhatsappTarget {
+export interface WhatsappTarget {
 	sessionName: string;
 	connectorId: string;
 	jid: string;
+}
+
+/** Приводит chatId из WAHA к телефонному jid, под которым приходят входящие
+ * в обработчике (NNN@c.us). После перехода WhatsApp на LID check-exists может
+ * вернуть NNN@s.whatsapp.net или вообще LID — такой идентификатор нельзя
+ * использовать как ключ pending-согласия: ответ клиента придёт с @c.us. */
+export function canonicalWhatsappJid(
+	chatId: string | null,
+	phone: string,
+): string {
+	const normalized = chatId?.replace(/@s\.whatsapp\.net$/, "@c.us") ?? "";
+	return normalized.endsWith("@c.us") ? normalized : jidFromPhone(phone);
 }
 
 /**
@@ -271,7 +287,7 @@ interface WhatsappTarget {
  * packages/api/src/routers/widget-message/helpers.ts) — несколько
  * одновременно подключённых номеров на практике не встречаются.
  */
-async function resolveWhatsappTarget(
+export async function resolveWhatsappTarget(
 	contact: { PHONE?: ContactPhone[] } | false,
 ): Promise<WhatsappTarget | null> {
 	const phone = extractContactPhone(contact);
@@ -285,36 +301,25 @@ async function resolveWhatsappTarget(
 	).find((a) => a.status === "connected");
 	if (!account) return null;
 
+	// Без проверки номера WAHA может принять сообщение в несуществующий jid
+	// без ошибки — внешне это выглядит как «уведомление ушло», хотя клиент его
+	// никогда не получит. Заодно используем canonical chatId от WhatsApp.
+	const exists = await wahaCheckNumberExists(account.sessionName, phone);
+	if (!exists.exists) return null;
+
 	return {
 		sessionName: account.sessionName,
 		connectorId: account.connectorId,
-		jid: jidFromPhone(phone),
+		jid: canonicalWhatsappJid(exists.chatId, phone),
 	};
 }
 
-/**
- * Отправляет уведомление через личный номер WhatsApp (WAHA) — канал для
- * клиентов без Telegram/MAX-бота (см. sendReminderBotMessage), но с
- * телефоном в CRM и подключённым к порталу номером WhatsApp.
- */
-export async function sendReminderWhatsappMessage(
-	contact: { PHONE?: ContactPhone[] } | false,
+/** Отправка в уже resolved WhatsApp-чат — нужна триггеру согласий, который
+ * должен записать pending-сделку в Redis до того, как клиент успеет ответить. */
+export async function sendReminderWhatsappMessageToTarget(
+	target: WhatsappTarget,
 	message: string,
 ): Promise<BotDeliveryResult> {
-	let target: WhatsappTarget | null;
-	try {
-		target = await resolveWhatsappTarget(contact);
-	} catch (error) {
-		const errorMessage = error instanceof Error ? error.message : String(error);
-		return {
-			status: "error",
-			reason: `whatsapp_target_resolve_failed: ${errorMessage}`,
-		};
-	}
-	if (!target) {
-		return { status: "skipped", reason: "whatsapp_target_not_found" };
-	}
-
 	try {
 		const { id } = await wahaSendText(target.sessionName, target.jid, message);
 		await logReminderMessage({
@@ -341,4 +346,29 @@ export async function sendReminderWhatsappMessage(
 			reason: `whatsapp_send_failed: ${(error as Error).message}`,
 		};
 	}
+}
+
+/**
+ * Отправляет уведомление через личный номер WhatsApp (WAHA) — канал для
+ * клиентов без Telegram/MAX-бота (см. sendReminderBotMessage), но с
+ * телефоном в CRM и подключённым к порталу номером WhatsApp.
+ */
+export async function sendReminderWhatsappMessage(
+	contact: { PHONE?: ContactPhone[] } | false,
+	message: string,
+): Promise<BotDeliveryResult> {
+	let target: WhatsappTarget | null;
+	try {
+		target = await resolveWhatsappTarget(contact);
+	} catch (error) {
+		const errorMessage = error instanceof Error ? error.message : String(error);
+		return {
+			status: "error",
+			reason: `whatsapp_target_resolve_failed: ${errorMessage}`,
+		};
+	}
+	if (!target) {
+		return { status: "skipped", reason: "whatsapp_target_not_found" };
+	}
+	return sendReminderWhatsappMessageToTarget(target, message);
 }

@@ -235,7 +235,9 @@ export {
 	CONSENT_OFFER_FIELD,
 	getPendingStageDeal,
 	handleStageConsentClick,
+	handleStageConsentTextReply,
 	isStageConsentAction,
+	isStageConsentAffirmativeText,
 	parseStageConsentPayload,
 	recordStageConsent,
 	removePendingStageDeal,
@@ -246,6 +248,7 @@ export {
 	setPendingStageDeal,
 	stageConsentActionLabel,
 	stageConsentPayload,
+	stageConsentWhatsappText,
 	toInlineKeyboard,
 } from "./utils/stage-consent";
 export {
