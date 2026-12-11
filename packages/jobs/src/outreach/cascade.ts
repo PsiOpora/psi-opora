@@ -12,11 +12,13 @@
 
 /** Личные номера — max/telegram/whatsapp; официальные боты — *_bot. */
 export type PersonalChannel = "max" | "telegram" | "whatsapp";
-export type BotChannel = "max_bot" | "telegram_bot";
+export type BotChannel = "max_bot" | "telegram_bot" | "vk_bot";
 export type MessengerChannel = BotChannel | PersonalChannel;
 
 export function isBotChannel(channel: string): channel is BotChannel {
-	return channel === "max_bot" || channel === "telegram_bot";
+	return (
+		channel === "max_bot" || channel === "telegram_bot" || channel === "vk_bot"
+	);
 }
 
 /**

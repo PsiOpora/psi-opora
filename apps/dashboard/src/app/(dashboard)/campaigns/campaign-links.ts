@@ -16,7 +16,7 @@ export interface CampaignLinkGroup {
 export function buildCampaignLinks(
 	code: string,
 	sources: string[],
-	usernames: { telegram: string; max: string },
+	usernames: { telegram: string; max: string; vk: string },
 ): CampaignLinkGroup[] {
 	const variants: Array<{ source: string | null; param: string }> = [
 		{ source: null, param: code },
@@ -35,6 +35,12 @@ export function buildCampaignLinks(
 			links.push({
 				label: "MAX",
 				url: `https://max.ru/${usernames.max}?start=${param}`,
+			});
+		}
+		if (usernames.vk) {
+			links.push({
+				label: "ВКонтакте",
+				url: `https://vk.me/${usernames.vk}?ref=${param}`,
 			});
 		}
 		return { source, links };

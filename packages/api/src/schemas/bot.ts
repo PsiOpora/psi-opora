@@ -22,13 +22,14 @@ export type SendTestGuideInput = z.infer<typeof sendTestGuideSchema>;
 export const saveBotUsernamesSchema = z.object({
 	telegram: z.string().max(64).optional(),
 	max: z.string().max(64).optional(),
+	vk: z.string().max(64).optional(),
 });
 
 export type SaveBotUsernamesInput = z.infer<typeof saveBotUsernamesSchema>;
 
 /** Автоопределение username через Telegram getMe / MAX GET /me. */
 export const detectBotUsernameSchema = z.object({
-	messenger: z.enum(["telegram", "max"]),
+	messenger: z.enum(["telegram", "max", "vk"]),
 });
 
 export type DetectBotUsernameInput = z.infer<typeof detectBotUsernameSchema>;

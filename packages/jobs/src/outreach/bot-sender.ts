@@ -34,6 +34,7 @@ export function classifyBotError(
 const BOT_LABEL: Record<BotMessenger, string> = {
 	max: "MAX",
 	telegram: "Telegram",
+	vk: "ВКонтакте",
 };
 
 /**
@@ -44,7 +45,8 @@ export function createBotSender(
 	channel: BotChannel,
 	findTargets: (phone: string) => Promise<BotTargets>,
 ): OutreachSender {
-	const messenger: BotMessenger = channel === "max_bot" ? "max" : "telegram";
+	const messenger: BotMessenger =
+		channel === "max_bot" ? "max" : channel === "vk_bot" ? "vk" : "telegram";
 	return {
 		channel,
 		async send(phone, text) {

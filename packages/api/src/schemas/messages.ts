@@ -4,6 +4,7 @@ import { MESSAGE_MAX_LENGTH } from "./broadcast";
 export const inboxMessengerSchema = z.enum([
 	"telegram",
 	"max",
+	"vk",
 	"telegram-personal",
 	"whatsapp-personal",
 	"max-personal",

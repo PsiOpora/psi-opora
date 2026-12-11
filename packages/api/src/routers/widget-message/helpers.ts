@@ -31,6 +31,7 @@ import {
 	discoverMessengerFields,
 	findMaxId,
 	findTelegram,
+	findVkId,
 	getContactPhone,
 	type MessengerFieldCodes,
 	type RawContact,
@@ -503,6 +504,8 @@ export async function resolveContact(
 	}
 	const maxId = findMaxId(contact, messengerFields.max);
 	if (maxId) channels.push({ messenger: "max", userId: maxId, label: "MAX" });
+	const vkId = findVkId(contact);
+	if (vkId) channels.push({ messenger: "vk", userId: vkId, label: "VK" });
 
 	const phone = getContactPhone(contact);
 	if (memberId) {

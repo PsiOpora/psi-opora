@@ -8,8 +8,9 @@
 export const CONNECTOR_IDS = {
 	telegram: "psiopora_tg_bot",
 	max: "psiopora_max_bot",
+	vk: "psiopora_vk_bot",
 } as const;
 
-export function connectorId(messenger: "telegram" | "max"): string {
+export function connectorId(messenger: "telegram" | "max" | "vk"): string {
 	return CONNECTOR_IDS[messenger];
 }

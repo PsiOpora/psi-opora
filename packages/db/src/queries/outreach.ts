@@ -644,9 +644,9 @@ export async function listAllOutreachRecipients(
 	return rows.map(toRecipientRow);
 }
 
-/** Диалог с официальным ботом (messenger — telegram | max, userId — ID в мессенджере). */
+/** Диалог с официальным ботом (messenger — telegram | max | vk, userId — ID в мессенджере). */
 export interface BotDialogRef {
-	messenger: "telegram" | "max";
+	messenger: "telegram" | "max" | "vk";
 	userId: string;
 }
 
@@ -682,7 +682,7 @@ export async function listBotDialogsByScenarioPhone(
 	const matches = (
 		column: typeof botGuideDeliveries.phone | typeof bookPreorderOrders.phone,
 	) => sql`${canonical(column)} = ${canonical(phone)}`;
-	const bots = ["telegram", "max"];
+	const bots = ["telegram", "max", "vk"];
 	const [guides, preorders] = await Promise.all([
 		db
 			.select({
@@ -713,7 +713,9 @@ export async function listBotDialogsByScenarioPhone(
 			.limit(10),
 	]);
 	return [...guides, ...preorders].flatMap((row) =>
-		row.messenger === "telegram" || row.messenger === "max"
+		row.messenger === "telegram" ||
+		row.messenger === "max" ||
+		row.messenger === "vk"
 			? [{ messenger: row.messenger, userId: row.userId }]
 			: [],
 	);

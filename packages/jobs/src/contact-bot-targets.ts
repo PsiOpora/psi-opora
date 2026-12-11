@@ -18,6 +18,9 @@ function messengerFromImType(raw: unknown): Messenger | null {
 	if (type === "max" || type.endsWith("|max") || type.includes("max.ru")) {
 		return "max";
 	}
+	if (type === "vk" || type.endsWith("|vk") || type.includes("vk.com")) {
+		return "vk";
+	}
 	return null;
 }
 

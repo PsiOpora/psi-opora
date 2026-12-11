@@ -88,6 +88,8 @@ function messengerByConnector(connector: string | undefined): Messenger | null {
 		return "telegram";
 	if (connector === (process.env.MAX_BITRIX_CONNECTOR_ID ?? "psiopora_max_bot"))
 		return "max";
+	if (connector === (process.env.VK_BITRIX_CONNECTOR_ID ?? "psiopora_vk_bot"))
+		return "vk";
 	return null;
 }
 
