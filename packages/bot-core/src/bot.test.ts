@@ -186,6 +186,38 @@ function sentMessages(sent: SentCall[]): SentCall[] {
 	return sent.filter((call) => call.method === "sendMessage");
 }
 
+test.each([true, false])(
+	"миграция сессии Telegram: bookPreorder=%s",
+	async (legacy) => {
+		const initial: ConsultationSession = {
+			step: "name",
+			scenario: { step: "phone", flow: "consult" },
+			source: "VK",
+		};
+		const legacySession = { ...initial, bookPreorder: { step: "done" } };
+		let stored: ConsultationSession = legacy ? legacySession : initial;
+		const { bot, sent } = makeBot({
+			read: () => stored,
+			write: (_key, value) => {
+				stored = value;
+			},
+			delete: () => {},
+		});
+
+		await bot.handleUpdate(textUpdate("+7 999 123-45-67"));
+
+		if (legacy) {
+			expect(sentMessages(sent)).toEqual([]);
+			expect(stored).toEqual({ step: "name", source: "VK" });
+		} else {
+			expect(sentMessages(sent).map((call) => call.payload.text)).toEqual([
+				t.consult_email_question,
+			]);
+			expect(stored.scenario?.step).toBe("email");
+		}
+	},
+);
+
 describe("телеграм-бот: /start", () => {
 	test("сохраняет время события /start из Telegram в секундах", async () => {
 		const { bot } = makeBot();

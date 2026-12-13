@@ -30,6 +30,7 @@ import {
 	type ScenarioTexts,
 } from "./scenario/texts";
 import type { RedisClient } from "./storage/redis";
+import { withSessionMigration } from "./storage/session";
 import type { AppContext, ConsultationSession } from "./types/context";
 import {
 	type BotBackgroundQueue,
@@ -519,7 +520,7 @@ export function createBot({
 	bot.use(
 		session({
 			initial: createInitialSession,
-			storage,
+			storage: storage && withSessionMigration(storage),
 		}),
 	);
 

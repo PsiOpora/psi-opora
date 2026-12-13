@@ -45,6 +45,7 @@ import {
 	startScenario,
 	toInlineKeyboard as toStageConsentInlineKeyboard,
 	upsertBotUserProfile,
+	withSessionMigration,
 	withTimeout,
 	withUserLock,
 } from "@psi-opora/bot-core";
@@ -463,7 +464,7 @@ export function createMaxBot({
 		}
 	});
 
-	bot.use(sessionMiddleware(storage));
+	bot.use(sessionMiddleware(storage && withSessionMigration(storage)));
 
 	const replyScenarioMessage = async (
 		ctx: AppContext,

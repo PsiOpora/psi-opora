@@ -77,6 +77,7 @@ export {
 	type RedisClient,
 	type StorageAdapter,
 } from "./storage/redis";
+export { withSessionMigration } from "./storage/session";
 export type { AppContext, ConsultationSession } from "./types/context";
 export {
 	type AdCampaign,

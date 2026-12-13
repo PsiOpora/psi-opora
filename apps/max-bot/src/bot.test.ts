@@ -146,6 +146,53 @@ describe("MAX-бот: кнопки сценария", () => {
 		return { bot, sent, edits };
 	}
 
+	test.each([true, false])(
+		"миграция сессии: bookPreorder=%s",
+		async (legacy) => {
+			const initial: ConsultationSession = {
+				step: "name",
+				scenario: { step: "phone", flow: "consult" },
+				source: "VK",
+			};
+			const sessions = new Map([
+				[
+					"100",
+					legacy ? { ...initial, bookPreorder: { step: "done" } } : initial,
+				],
+			]);
+			const { bot, sent } = makeBotWithSessions(sessions);
+
+			await dispatch(bot, {
+				update_type: "message_created",
+				timestamp: 1,
+				message: {
+					sender: user,
+					timestamp: 1,
+					recipient: {
+						chat_id: 100,
+						chat_type: "dialog",
+						user_id: 100,
+						post_id: null,
+					},
+					body: {
+						mid: "migration",
+						seq: 1,
+						text: "+7 999 123-45-67",
+						attachments: null,
+					},
+				},
+			});
+
+			if (legacy) {
+				expect(sent).toEqual([]);
+				expect(sessions.get("100")).toEqual({ step: "name", source: "VK" });
+			} else {
+				expect(sent).toEqual([t.consult_email_question]);
+				expect(sessions.get("100")?.scenario?.step).toBe("email");
+			}
+		},
+	);
+
 	for (const action of ["sc_consult", "start_consultation"]) {
 		test(`${action}: failed send preserves buttons and permits retry`, async () => {
 			const { bot, edits } = makeBotWithSessions(new Map());
