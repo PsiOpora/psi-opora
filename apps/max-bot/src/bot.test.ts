@@ -11,7 +11,6 @@ const saveYandexMetrikaMessengerVisitor = mock(
 // imported query functions must be available before importing the adapter.
 const getBitrixCrmLink = mock((): Promise<null> => Promise.resolve(null));
 mock.module("@psi-opora/db/queries", () => ({
-	withBookPreorderOrderLock: <T>(_id: string, fn: () => Promise<T>) => fn(),
 	insertBotMessage: () => Promise.resolve(null),
 	getBitrixCrmLink,
 	getBotTextsRecord: () => Promise.resolve({}),
@@ -37,13 +36,6 @@ mock.module("@psi-opora/db/queries", () => ({
 	listPendingAdSearchQueryLookups: () => Promise.resolve([]),
 	resolveAdSearchQueryLookup: () => Promise.resolve(),
 	bumpAdSearchQueryLookupAttempt: () => Promise.resolve(),
-	upsertBookPreorderOrder: () => Promise.resolve(null),
-	markBookPreorderAwaitingPayment: () => Promise.resolve(),
-	markBookPreorderDeclined: () => Promise.resolve(),
-	markBookPreorderReserved: () => Promise.resolve(),
-	getBookPreorderOrderByOrderNo: () => Promise.resolve(null),
-	recordBookPreorderDripAnyClick: () => Promise.resolve(),
-	recordBookPreorderDripDeferred: () => Promise.resolve(),
 	getEmailProvider: () => Promise.resolve(null),
 	getUnisenderSettings: () => Promise.resolve(null),
 	getRusenderSettings: () => Promise.resolve(null),
@@ -120,74 +112,12 @@ function callbackUpdate(
 	};
 }
 
-function textUpdate(text: string, timestamp: number): Update {
-	return {
-		update_type: "message_created",
-		timestamp,
-		message: {
-			sender: user,
-			timestamp,
-			recipient: {
-				chat_id: 100,
-				chat_type: "dialog",
-				user_id: 100,
-				post_id: null,
-			},
-			body: { mid: String(timestamp), seq: timestamp, text },
-		},
-	};
-}
-
 async function dispatch(bot: ReturnType<typeof createMaxBot>, update: Update) {
 	const ctx = new AppContext(update, bot.api);
 	await bot.middleware()(ctx, () => Promise.resolve());
 }
 
-describe("MAX-бот: сброс предзаказа книги", () => {
-	test("обычный сценарий принимает имя после незавершённой брони книги", async () => {
-		const sessions = new Map<string, ConsultationSession>([
-			[
-				"100",
-				{
-					step: "name",
-					bookPreorder: {
-						step: "reserved",
-						name: "Пётр",
-						phone: "+7 999 111-22-33",
-						consentAt: "2026-01-01T00:00:00.000Z",
-						nudged: 0,
-					},
-				},
-			],
-		]);
-		const storage: StorageAdapter<ConsultationSession> = {
-			read: (key) => sessions.get(key),
-			write: (key, value) => void sessions.set(key, value),
-			delete: (key) => void sessions.delete(key),
-		};
-		const bot = createMaxBot({ storage, token: "test-token" });
-		const sent: string[] = [];
-		bot.api.getChat = mock(() => Promise.resolve({ icon: null })) as never;
-		bot.api.sendMessageToChat = mock((_chatId: number, text: string) => {
-			sent.push(text);
-			return Promise.resolve({});
-		}) as never;
-		bot.api.answerOnCallback = mock(() => Promise.resolve({})) as never;
-		bot.api.editMessage = mock(() => Promise.resolve({})) as never;
-
-		// A normal MAX start dispatches the ordinary scenario and must clear the
-		// stale book-preorder state before the customer continues this flow.
-		await dispatch(bot, botStartedUpdate());
-		await dispatch(bot, callbackUpdate("sc_consult", 2));
-		await dispatch(bot, callbackUpdate("consent_agree", 3));
-		await dispatch(bot, textUpdate("Анна", 4));
-
-		expect(sent.at(-1)).toBe(t.consult_phone_question);
-		expect(sessions.get("100")?.bookPreorder).toBeUndefined();
-	});
-});
-
-describe("MAX-бот: кнопка «Заказать книгу»", () => {
+describe("MAX-бот: кнопки сценария", () => {
 	function makeBotWithSessions(
 		sessions: Map<string, ConsultationSession>,
 		background?: import("@psi-opora/bot-core").BotBackgroundQueue,
@@ -216,7 +146,7 @@ describe("MAX-бот: кнопка «Заказать книгу»", () => {
 		return { bot, sent, edits };
 	}
 
-	for (const action of ["sc_consult", "sc_book", "start_consultation"]) {
+	for (const action of ["sc_consult", "start_consultation"]) {
 		test(`${action}: failed send preserves buttons and permits retry`, async () => {
 			const { bot, edits } = makeBotWithSessions(new Map());
 			await dispatch(bot, botStartedUpdate());
@@ -365,50 +295,5 @@ describe("MAX-бот: кнопка «Заказать книгу»", () => {
 		);
 	});
 
-	test("из общего меню запускает предзаказ книги с нуля", async () => {
-		const sessions = new Map<string, ConsultationSession>();
-		const { bot, sent } = makeBotWithSessions(sessions);
 
-		await dispatch(bot, botStartedUpdate());
-		await dispatch(bot, callbackUpdate("sc_book", 2));
-
-		expect(sent.at(-1)).toBe(t.bp_consent_text);
-		expect(sessions.get("100")?.bookPreorder?.step).toBe("consent");
-	});
-
-	test("резюмирует уже начатую бронь вместо повторного согласия", async () => {
-		const sessions = new Map<string, ConsultationSession>([
-			[
-				"100",
-				{
-					step: "name",
-					bookPreorder: {
-						step: "reserved",
-						name: "Пётр",
-						phone: "+7 999 111-22-33",
-						consentAt: "2026-01-01T00:00:00.000Z",
-						nudged: 0,
-					},
-				},
-			],
-		]);
-		const { bot, sent } = makeBotWithSessions(sessions);
-
-		await dispatch(bot, callbackUpdate("sc_book", 2));
-
-		expect(sent.at(-1)).toBe(t.bp_reserved_text.replace("{name}", "Пётр"));
-		expect(sessions.get("100")?.bookPreorder?.step).toBe("reserved");
-	});
-
-	test("сбрасывает зависший сценарий консультации/гайда", async () => {
-		const sessions = new Map<string, ConsultationSession>([
-			["100", { step: "name", scenario: { step: "name", flow: "consult" } }],
-		]);
-		const { bot } = makeBotWithSessions(sessions);
-
-		await dispatch(bot, callbackUpdate("sc_book", 2));
-
-		expect(sessions.get("100")?.scenario).toBeUndefined();
-		expect(sessions.get("100")?.bookPreorder?.step).toBe("consent");
-	});
 });

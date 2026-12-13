@@ -2,27 +2,20 @@ import { Bot, Context, Keyboard, type MiddlewareFn } from "@maxhub/max-bot-api";
 import type { RedisClient } from "@psi-opora/bot-core";
 import {
 	actionLabel,
-	applyBookPreorderAction,
-	applyBookPreorderText,
 	applyScenarioAction,
 	applyScenarioText,
 	type BitrixApiLike,
-	BOOK_PREORDER_ACTIONS,
-	type BookPreorderOutput,
 	type BotBackgroundQueue,
-	bpActionLabel,
 	type ConsultationSession,
 	claimCallbackClick,
 	completeCallbackClick,
 	createBotBackgroundQueue,
 	decodeStartParam,
-	dispatchBookPreorderOutput,
 	dispatchScenarioOutput,
 	extractYmClientId,
 	formatUtmLog,
 	type GuideCampaignContext,
 	getScenarioTexts,
-	handleBookPreorderDripCallback,
 	handleGuideDiagnosticRequest,
 	handleStageConsentClick,
 	loadGuideCampaignContext,
@@ -30,10 +23,8 @@ import {
 	logSlowUpdate,
 	looksLikeConsentRevocation,
 	looksLikeDiagnosticConsent,
-	matchesBookPreorderStartParam,
 	matchesConsultStartParam,
 	needsKnownContact,
-	parseDripCallback,
 	parseStageConsentPayload,
 	releaseCallbackClick,
 	rememberYandexMetrikaVisitor,
@@ -41,7 +32,6 @@ import {
 	resolveGuideFile,
 	resolveKnownContact,
 	resolveStartUtm,
-	resumeBookPreorder,
 	SCENARIO_ACTIONS,
 	type ScenarioMessage,
 	type ScenarioOutput,
@@ -50,7 +40,6 @@ import {
 	type StorageAdapter,
 	setFunnelUpsert,
 	stageConsentActionLabel,
-	startBookPreorder,
 	startConsultation,
 	startGuideCampaign,
 	startScenario,
@@ -519,9 +508,6 @@ export function createMaxBot({
 		guideCampaign?: GuideCampaignContext | null,
 	) => {
 		ctx.session.scenario = out.state;
-		// Сброс зависшего сценария предзаказа книги — см. тот же фикс и
-		// комментарий в packages/bot-core/src/bot.ts.
-		ctx.session.bookPreorder = undefined;
 		await dispatchScenarioOutput(out, {
 			messenger: "max",
 			// Bitrix-коннектор получает в качестве chat.id именно user_id (см.
@@ -537,30 +523,6 @@ export function createMaxBot({
 			ymClientId: ctx.session.ymClientId,
 			yclid: ctx.session.yclid,
 			guideCampaign,
-			waitForOpenLine: () => waitForOpenLine(ctx) ?? Promise.resolve(),
-		});
-	};
-
-	const dispatchBookPreorder = async (
-		ctx: AppContext,
-		out: BookPreorderOutput,
-		texts: ScenarioTexts,
-	) => {
-		ctx.session.bookPreorder = out.state;
-		await dispatchBookPreorderOutput(out, {
-			messenger: "max",
-			chatId: ctx.user?.user_id,
-			texts,
-			// BookPreorderMessage — тот же {text, buttons?}, что и ScenarioMessage,
-			// но с более узким литеральным типом action у кнопок; toMaxKeyboard
-			// использует его только как строку в Keyboard.button.callback.
-			sendMessage: (message) =>
-				replyScenarioMessage(ctx, message as ScenarioMessage),
-			userName: ctx.user?.name,
-			userId: ctx.user?.user_id,
-			source: ctx.session.source,
-			campaign: ctx.session.campaign,
-			ymClientId: ctx.session.ymClientId,
 			waitForOpenLine: () => waitForOpenLine(ctx) ?? Promise.resolve(),
 		});
 	};
@@ -608,7 +570,7 @@ export function createMaxBot({
 		}
 	};
 
-	/** Обрабатывает /start, включая возобновление активного предзаказа книги. */
+	/** Обрабатывает /start. */
 	async function handleStart(
 		ctx: AppContext,
 		startPayload: string | undefined,
@@ -642,42 +604,6 @@ export function createMaxBot({
 			{ clientId: ymClientId, yclid },
 			new Date(ctx.update.timestamp),
 		);
-
-		// Диплинк с лендинга предзаказа книги (см. такую же ветку в
-		// packages/bot-core/src/bot.ts, matchesBookPreorderStartParam).
-		const bookPreorder = matchesBookPreorderStartParam(startParam);
-		if (bookPreorder) {
-			if (bookPreorder.source) ctx.session.source = bookPreorder.source;
-			log(
-				`[START] user=${ctx.user?.user_id} chat=${ctx.chatId} book_preorder${bookPreorder.intent ? ` intent=${bookPreorder.intent}` : ""}${bookPreorder.source ? ` source=${bookPreorder.source}` : ""} messenger=max`,
-			);
-			collectProfileInBackground(ctx);
-			const texts = await getScenarioTexts();
-			// Резюме уже начатой сессии вместо сброса — см. такую же ветку в
-			// packages/bot-core/src/bot.ts.
-			const existingBookPreorder = ctx.session.bookPreorder;
-			const resumed = existingBookPreorder
-				? resumeBookPreorder(existingBookPreorder, texts)
-				: null;
-			await dispatchBookPreorder(
-				ctx,
-				resumed ??
-					startBookPreorder(
-						texts,
-						bookPreorder.source,
-						bookPreorder.intent,
-						await lookupKnownContact(ctx),
-					),
-				texts,
-			);
-			return;
-		}
-
-		// Голый /start (без ключевого слова книги) — см. такую же ветку в
-		// packages/bot-core/src/bot.ts.
-		if (ctx.session.bookPreorder) {
-			ctx.session.bookPreorder = undefined;
-		}
 
 		// Кнопка «Записаться» мини-приложения (apps/max-bot/src/webapp) или
 		// такая же ссылка с сайта — сразу в анкету записи, минуя выбор на старте.
@@ -880,122 +806,7 @@ export function createMaxBot({
 		});
 	}
 
-	// Кнопка из напоминания о предзаказе книги (Б1–Б6, packages/jobs) — не
-	// привязана к сессии, адресуется напрямую по номеру заказа (см.
-	// scenario/book-preorder/drip-actions.ts).
-	bot.action(
-		/^bpd_(pay|defer|cancel|buy2480|notify_ebook|stop):\d+$/,
-		async (ctx) => {
-			const appCtx = ctx as AppContext;
-			await appCtx.answerOnCallback({}).catch(() => {});
-			const raw = appCtx.match?.[0];
-			if (!raw) return;
-			const dripCallback = parseDripCallback(raw);
-			if (!dripCallback) return;
-			const userId = appCtx.user?.user_id;
-			if (!userId) return;
-			const texts = await getScenarioTexts();
-			const reply = await handleBookPreorderDripCallback(
-				"max",
-				userId,
-				userId,
-				dripCallback,
-				texts,
-			);
-			if (!reply) return;
-			if (userId) {
-				await logBotMessage({
-					messenger: "max",
-					userId,
-					direction: "in",
-					source: "scenario",
-					text: `[напоминание о предзаказе] ${dripCallback.action}`,
-				});
-			}
-			await replyWithFallback(appCtx, reply.text, { format: "markdown" });
-			await removeCallbackButtons(appCtx);
-			await logBotMessage({
-				messenger: "max",
-				userId,
-				direction: "out",
-				source: "scenario",
-				text: reply.text,
-			});
-		},
-	);
-
-	for (const action of BOOK_PREORDER_ACTIONS) {
-		bot.action(action, async (ctx) => {
-			const appCtx = ctx as AppContext;
-			await appCtx.answerOnCallback({}).catch(() => {});
-
-			const texts = await getScenarioTexts();
-			const bpState = appCtx.session.bookPreorder;
-			const bpOut = bpState
-				? applyBookPreorderAction(bpState, action, texts)
-				: null;
-			if (!bpOut) return;
-
-			log(
-				`[BOOK_PREORDER] user=${appCtx.user?.user_id} action=${action} messenger=max`,
-			);
-			await logBotMessage({
-				messenger: "max",
-				userId: appCtx.user?.user_id,
-				direction: "in",
-				source: "scenario",
-				text: bpActionLabel(action, texts),
-			});
-			await dispatchBookPreorder(appCtx, bpOut, texts);
-			await removeCallbackButtons(appCtx);
-		});
-	}
-
-	// Кнопка «Заказать книгу» в общем меню (entryQuestion) — тот же вход в
-	// сценарий предзаказа, что и по диплинку с лендинга (см. handleStart
-	// выше), но без source/intent — сюда приходят не с конкретной страницы
-	// книги. Не часть SCENARIO_ACTIONS-цикла ниже — отдельная машина состояний
-	// (см. такую же ветку в packages/bot-core/src/bot.ts).
-	bot.action("sc_book", async (ctx) => {
-		const appCtx = ctx as AppContext;
-		await appCtx.answerOnCallback({}).catch(() => {});
-
-		const texts = await getScenarioTexts();
-		log(
-			`[BOOK_PREORDER] user=${appCtx.user?.user_id} action=sc_book messenger=max`,
-		);
-		await logBotMessage({
-			messenger: "max",
-			userId: appCtx.user?.user_id,
-			direction: "in",
-			source: "scenario",
-			text: texts.btn_book,
-		});
-		const existingBookPreorder = appCtx.session.bookPreorder;
-		const resumed = existingBookPreorder
-			? resumeBookPreorder(existingBookPreorder, texts)
-			: null;
-		// Снимаем зависший общий сценарий (консультация/гайд) — иначе после
-		// завершения предзаказа (dispatchBookPreorder трогает только
-		// bookPreorder) следующий текст снова попадёт в старый шаг
-		// консультации/гайда, см. dispatch() выше про обратный случай.
-		appCtx.session.scenario = undefined;
-		await dispatchBookPreorder(
-			appCtx,
-			resumed ??
-				startBookPreorder(
-					texts,
-					undefined,
-					undefined,
-					await lookupKnownContact(appCtx),
-				),
-			texts,
-		);
-		await removeCallbackButtons(appCtx);
-	});
-
 	for (const action of SCENARIO_ACTIONS) {
-		if (action === "sc_book") continue;
 		bot.action(action, async (ctx) => {
 			const appCtx = ctx as AppContext;
 			await appCtx.answerOnCallback({}).catch(() => {});
@@ -1195,7 +1006,7 @@ export function createMaxBot({
 			});
 		};
 
-		// Отзыв согласия на ПДн — раньше любых сценариев (включая предзаказ книги),
+		// Отзыв согласия на ПДн — раньше любых сценариев,
 		// см. такую же ветку в packages/bot-core/src/bot.ts.
 		if (looksLikeConsentRevocation(text)) {
 			const texts = await getScenarioTexts();
@@ -1206,20 +1017,6 @@ export function createMaxBot({
 			);
 			if (out) await dispatch(appCtx, out, texts);
 			else triageInBackground();
-			return;
-		}
-
-		// Активный сценарий предзаказа книги — раньше основного движка (см.
-		// такую же ветку в packages/bot-core/src/bot.ts).
-		const bookPreorderState = appCtx.session.bookPreorder;
-		if (bookPreorderState && bookPreorderState.step !== "done") {
-			const texts = await getScenarioTexts();
-			const bpOut = await applyBookPreorderText(bookPreorderState, text, texts);
-			if (!bpOut) {
-				triageInBackground();
-				return;
-			}
-			await dispatchBookPreorder(appCtx, bpOut, texts);
 			return;
 		}
 

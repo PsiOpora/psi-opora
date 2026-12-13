@@ -14,11 +14,10 @@ import {
 } from "../schemas/marketing-campaigns";
 
 /**
- * Слова с собственным сценарием бота (предзаказ книги, запись на консультацию):
- * бот обрабатывает их раньше маркетинговых кампаний, ссылка с таким словом
- * вела бы не в стандартный сценарий.
+ * Слова с собственным сценарием бота: бот обрабатывает их раньше
+ * маркетинговых кампаний, ссылка с таким словом вела бы не в стандартный сценарий.
  */
-const RESERVED_CODES = new Set(["TELO", "TELOPAY", "TELOBOOK", "CONSULT"]);
+const RESERVED_CODES = new Set(["CONSULT"]);
 
 /** Postgres: unique_violation — см. code UNIQUE в marketing_campaigns. */
 function isDuplicateCodeError(err: unknown): boolean {

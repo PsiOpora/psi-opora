@@ -22,7 +22,6 @@ const saveYandexMetrikaMessengerVisitor = mock(
 );
 const getBitrixCrmLink = mock((): Promise<null> => Promise.resolve(null));
 mock.module("@psi-opora/db/queries", () => ({
-	withBookPreorderOrderLock: <T>(_id: string, fn: () => Promise<T>) => fn(),
 	insertBotMessage,
 	getBitrixCrmLink,
 	getBotTextsRecord: () => Promise.resolve({}),
@@ -39,17 +38,6 @@ mock.module("@psi-opora/db/queries", () => ({
 	getYandexMetrikaSettings: () => Promise.resolve(null),
 	getPostboxSettings: () => Promise.resolve(null),
 	saveYandexMetrikaMessengerVisitor,
-	// Сценарий предзаказа книги (scenario/book-preorder/dispatch.ts,
-	// drip-actions.ts) грузится вместе с этим bot.ts и тянет за собой эти
-	// запросы к БД — без них статический импорт падает на этапе линковки
-	// модуля, даже если тесты сам сценарий не вызывают.
-	upsertBookPreorderOrder: () => Promise.resolve(null),
-	markBookPreorderAwaitingPayment: () => Promise.resolve(),
-	markBookPreorderDeclined: () => Promise.resolve(),
-	markBookPreorderReserved: () => Promise.resolve(),
-	getBookPreorderOrderByOrderNo: () => Promise.resolve(null),
-	recordBookPreorderDripAnyClick: () => Promise.resolve(),
-	recordBookPreorderDripDeferred: () => Promise.resolve(),
 	// Гайд-письма (utils/email.ts → @psi-opora/emails) читают настройки
 	// почтовых провайдеров при отправке — без этих экспортов статический
 	// импорт всей цепочки (bot.ts → dispatch.ts → utils/email.ts →
@@ -198,30 +186,6 @@ function sentMessages(sent: SentCall[]): SentCall[] {
 	return sent.filter((call) => call.method === "sendMessage");
 }
 
-function staleBookPreorderStorage() {
-	const sessions = new Map<string, ConsultationSession>([
-		[
-			"100",
-			{
-				step: "name",
-				bookPreorder: {
-					step: "reserved",
-					name: "Пётр",
-					phone: "+7 999 111-22-33",
-					consentAt: "2026-01-01T00:00:00.000Z",
-					nudged: 0,
-				},
-			},
-		],
-	]);
-	const storage: StorageAdapter<ConsultationSession> = {
-		read: (key) => sessions.get(key),
-		write: (key, value) => void sessions.set(key, value),
-		delete: (key) => void sessions.delete(key),
-	};
-	return { sessions, storage };
-}
-
 describe("телеграм-бот: /start", () => {
 	test("сохраняет время события /start из Telegram в секундах", async () => {
 		const { bot } = makeBot();
@@ -246,7 +210,7 @@ describe("телеграм-бот: /start", () => {
 		const keyboard = messages[0]?.payload.reply_markup?.inline_keyboard;
 		expect(
 			keyboard?.flat().map((b: { callback_data: string }) => b.callback_data),
-		).toEqual(["sc_consult", "sc_guide", "sc_book"]);
+		).toEqual(["sc_consult", "sc_guide"]);
 	});
 
 	test("отвечает, не дожидаясь сбора профиля (getChat завис)", async () => {
@@ -272,15 +236,6 @@ describe("телеграм-бот: /start", () => {
 			commandUpdate("/start utm_source=google&utm_campaign=test"),
 		);
 		expect(sentMessages(sent).length).toBe(1);
-	});
-
-	test("голый /start сразу очищает зависшую бронь книги", async () => {
-		const { sessions, storage } = staleBookPreorderStorage();
-		const { bot } = makeBot(storage);
-
-		await bot.handleUpdate(commandUpdate("/start"));
-
-		expect(sessions.get("100")?.bookPreorder).toBeUndefined();
 	});
 
 	test("флоу гайда кнопками: гайд → согласие → категория → тема → email", async () => {
@@ -319,70 +274,6 @@ describe("телеграм-бот: /start", () => {
 		expect(texts[5]).toContain("заявка принята");
 	});
 
-	test("бронь книги, оставленная в чате, не перехватывает текст в флоу консультации", async () => {
-		const { bot, sent } = makeBot();
-
-		// Клиент когда-то заходил по ссылке предзаказа книги и дошёл до брони
-		// (шаг "reserved") — это не "done", сценарий предзаказа в сессии чата
-		// остаётся висеть бессрочно (см. applyBookPreorderText в
-		// scenario/book-preorder/engine.ts: из "reserved" в "done" ведёт только
-		// явное "отмена" или кнопка «Задать вопрос»).
-		await bot.handleUpdate(commandUpdate("/start TELOBOOK"));
-		await bot.handleUpdate(callbackUpdate("bp_consent_agree", 2));
-		await bot.handleUpdate(textUpdate("Пётр", 3));
-		await bot.handleUpdate(textUpdate("+7 999 111-22-33", 4));
-
-		// Тем же чатом клиент позже решает записаться на консультацию.
-		await bot.handleUpdate(commandUpdate("/start", 5));
-		await bot.handleUpdate(callbackUpdate("sc_consult", 6));
-		await bot.handleUpdate(callbackUpdate("consent_agree", 7));
-		await bot.handleUpdate(textUpdate("Анна", 8));
-
-		// Имя должно уйти в основной сценарий (запрос телефона), а не потеряться
-		// в движке книги (переспрос брони/вопрос про книгу).
-		const lastText = sentMessages(sent).at(-1)?.payload.text;
-		expect(lastText).toBe(t.consult_phone_question);
-	});
-});
-
-describe("телеграм-бот: кнопка «Заказать книгу»", () => {
-	test("из общего меню запускает предзаказ книги с нуля", async () => {
-		const { bot, sent } = makeBot();
-		await bot.handleUpdate(commandUpdate("/start"));
-		await bot.handleUpdate(callbackUpdate("sc_book", 2));
-
-		const texts = sentMessages(sent).map((m) => m.payload.text);
-		expect(texts.at(-1)).toBe(t.bp_consent_text);
-	});
-
-	test("резюмирует уже начатую бронь вместо повторного согласия", async () => {
-		const { sessions, storage } = staleBookPreorderStorage();
-		const { bot, sent } = makeBot(storage);
-
-		await bot.handleUpdate(callbackUpdate("sc_book"));
-
-		expect(sentMessages(sent).map((m) => m.payload.text)).toEqual([
-			t.bp_reserved_text.replace("{name}", "Пётр"),
-		]);
-		expect(sessions.get("100")?.bookPreorder?.step).toBe("reserved");
-	});
-
-	test("сбрасывает зависший сценарий консультации/гайда", async () => {
-		const sessions = new Map<string, ConsultationSession>([
-			["100", { step: "name", scenario: { step: "name", flow: "consult" } }],
-		]);
-		const storage: StorageAdapter<ConsultationSession> = {
-			read: (key) => sessions.get(key),
-			write: (key, value) => void sessions.set(key, value),
-			delete: (key) => void sessions.delete(key),
-		};
-		const { bot } = makeBot(storage);
-
-		await bot.handleUpdate(callbackUpdate("sc_book"));
-
-		expect(sessions.get("100")?.scenario).toBeUndefined();
-		expect(sessions.get("100")?.bookPreorder?.step).toBe("consent");
-	});
 });
 
 describe("телеграм-бот: кнопки старого сценария", () => {

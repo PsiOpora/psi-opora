@@ -2,20 +2,6 @@ import { logger } from "@psi-opora/config";
 import { isBotUserBlocked } from "@psi-opora/db/queries";
 import type { Api, StorageAdapter } from "grammy";
 import { Bot, GrammyError, InlineKeyboard, InputFile, session } from "grammy";
-import { dispatchBookPreorderOutput } from "./scenario/book-preorder/dispatch";
-import {
-	handleBookPreorderDripCallback,
-	parseDripCallback,
-} from "./scenario/book-preorder/drip-actions";
-import {
-	applyBookPreorderAction,
-	applyBookPreorderText,
-	type BookPreorderOutput,
-	bpActionLabel,
-	isBookPreorderAction,
-	startBookPreorder,
-} from "./scenario/book-preorder/engine";
-import { resumeBookPreorder } from "./scenario/book-preorder/resume";
 import { looksLikeConsentRevocation } from "./scenario/consent";
 import { dispatchScenarioOutput } from "./scenario/dispatch";
 import {
@@ -75,7 +61,6 @@ import {
 	decodeStartParam,
 	extractYmClientId,
 	formatUtmLog,
-	matchesBookPreorderStartParam,
 } from "./utils/utm";
 import { rememberYandexMetrikaVisitor } from "./utils/yandex-metrika";
 
@@ -596,16 +581,6 @@ export function createBot({
 		const chatId = ctx.chatId;
 		if (!chatId) return;
 		ctx.session.scenario = out.state;
-		// Основной сценарий явно (пере)запущен — снимаем зависший сценарий
-		// предзаказа книги, иначе он не отпустит чат: bot.on("message:text")
-		// отдаёт ему приоритет, пока его step не "done", а шаги "reserved" и
-		// "awaiting_payment" таковыми сами по себе никогда не становятся (см.
-		// applyBookPreorderText в scenario/book-preorder/engine.ts). Без сброса
-		// клиент, ранее заходивший в бронь книги по TELO-ссылке, не смог бы
-		// ответить текстом на шаге имени/телефона/email при записи на
-		// консультацию — каждое его сообщение продолжало бы уходить в движок
-		// книги вместо основного сценария.
-		ctx.session.bookPreorder = undefined;
 		await dispatchScenarioOutput(out, {
 			messenger: "telegram",
 			chatId,
@@ -625,32 +600,7 @@ export function createBot({
 		});
 	};
 
-	const dispatchBookPreorder = async (
-		ctx: AppContext,
-		out: BookPreorderOutput,
-		texts: ScenarioTexts,
-	) => {
-		const chatId = ctx.chatId;
-		if (!chatId) return;
-		ctx.session.bookPreorder = out.state;
-		await dispatchBookPreorderOutput(out, {
-			messenger: "telegram",
-			chatId,
-			texts,
-			sendMessage: (message) =>
-				sendTelegramScenarioMessage(ctx.api, chatId, message),
-			userName: [ctx.from?.first_name, ctx.from?.last_name]
-				.filter(Boolean)
-				.join(" "),
-			userId: ctx.from?.id,
-			source: ctx.session.source,
-			campaign: ctx.session.campaign,
-			ymClientId: ctx.session.ymClientId,
-			waitForOpenLine: () => background.waitForOpenLine(chatKeyOf(chatId)),
-		});
-	};
-
-	/** Обрабатывает /start, включая возобновление активного предзаказа книги. */
+	/** Обрабатывает /start. */
 	bot.command("start", async (ctx) => {
 		const rawParam = typeof ctx.match === "string" ? ctx.match : undefined;
 
@@ -688,50 +638,6 @@ export function createBot({
 			{ clientId: ymClientId, yclid },
 			new Date(ctx.message.date * 1000),
 		);
-
-		// Диплинк с лендинга предзаказа книги (t.me/bot?start=TELOPAY|TELOBOOK,
-		// опционально с источником через `_`, см.
-		// matchesBookPreorderStartParam) — отдельный сценарий
-		// (scenario/book-preorder/), проверяем до кампаний гайда, т.к. это
-		// фиксированные кодовые слова, не требующие похода в БД.
-		const bookPreorder = matchesBookPreorderStartParam(startParam);
-		if (bookPreorder) {
-			if (bookPreorder.source) ctx.session.source = bookPreorder.source;
-			log(
-				`[START] user=${ctx.from?.id} chat=${ctx.chat?.id} book_preorder${bookPreorder.intent ? ` intent=${bookPreorder.intent}` : ""}${bookPreorder.source ? ` source=${bookPreorder.source}` : ""} messenger=telegram`,
-			);
-			collectProfileInBackground(ctx);
-			const texts = await getScenarioTexts();
-			// Повторный переход по этой же диплинк-кнопке (клиент передумал/
-			// вернулся) — при уже начатой сессии не начинаем сценарий с нуля
-			// (это заново спросило бы имя/телефон), а резюмируем текущий шаг
-			// (см. resumeBookPreorder в scenario/book-preorder/engine.ts).
-			const existingBookPreorder = ctx.session.bookPreorder;
-			const resumed = existingBookPreorder
-				? resumeBookPreorder(existingBookPreorder, texts)
-				: null;
-			await dispatchBookPreorder(
-				ctx,
-				resumed ??
-					startBookPreorder(
-						texts,
-						bookPreorder.source,
-						bookPreorder.intent,
-						await lookupKnownContact(ctx),
-					),
-				texts,
-			);
-			return;
-		}
-
-		// Голый /start (без ключевого слова книги) — если оставалась
-		// незавершённая сессия книги, она устарела: показываем обычное меню и
-		// стираем её, иначе следующий текст пользователя молча уйдёт в
-		// обработчик книги поверх уже показанного общего меню (см.
-		// apps/max-bot/src/bot.test.ts: "MAX-бот: сброс предзаказа книги").
-		if (ctx.session.bookPreorder) {
-			ctx.session.bookPreorder = undefined;
-		}
 
 		const resolved = startParam
 			? await resolveGuideCampaignStart(startParam)
@@ -782,44 +688,6 @@ export function createBot({
 				`[WARN] answerCallbackQuery update=${ctx.update.update_id}: ${describeError(err)}`,
 			);
 		});
-
-		// Кнопка из напоминания о предзаказе книги (Б1–Б6, packages/jobs) — не
-		// привязана к сессии, адресуется напрямую по номеру заказа (см.
-		// scenario/book-preorder/drip-actions.ts).
-		const dripCallback = parseDripCallback(action);
-		if (dripCallback) {
-			await ctx
-				.editMessageReplyMarkup({ reply_markup: undefined })
-				.catch(() => {});
-			if (!ctx.chatId || !ctx.from) return;
-			const texts = await getScenarioTexts();
-			const reply = await handleBookPreorderDripCallback(
-				"telegram",
-				ctx.from.id,
-				ctx.chatId,
-				dripCallback,
-				texts,
-			);
-			if (!reply) return;
-			if (ctx.from) {
-				await logBotMessage({
-					messenger: "telegram",
-					userId: ctx.from.id,
-					direction: "in",
-					source: "scenario",
-					text: `[напоминание о предзаказе] ${dripCallback.action}`,
-				});
-			}
-			await sendTelegramScenarioMessage(ctx.api, ctx.chatId, reply);
-			await logBotMessage({
-				messenger: "telegram",
-				userId: ctx.from?.id,
-				direction: "out",
-				source: "scenario",
-				text: reply.text,
-			});
-			return;
-		}
 
 		// Кнопка из follow-up-сообщения кампании гайда (packages/jobs) — не
 		// часть машины состояний сценария, обрабатывается отдельно.
@@ -910,70 +778,6 @@ export function createBot({
 		const texts = await getScenarioTexts();
 		let out: ScenarioOutput | null = null;
 		let guideCampaign: GuideCampaignContext | null = null;
-
-		if (isBookPreorderAction(action)) {
-			const bpState = ctx.session.bookPreorder;
-			const bpOut = bpState
-				? applyBookPreorderAction(bpState, action, texts)
-				: null;
-			if (!bpOut) return;
-			await ctx
-				.editMessageReplyMarkup({ reply_markup: undefined })
-				.catch(() => {});
-			log(
-				`[BOOK_PREORDER] user=${ctx.from?.id} action=${action} messenger=telegram`,
-			);
-			await logBotMessage({
-				messenger: "telegram",
-				userId: ctx.from?.id,
-				direction: "in",
-				source: "scenario",
-				text: bpActionLabel(action, texts),
-			});
-			await dispatchBookPreorder(ctx, bpOut, texts);
-			return;
-		}
-
-		if (action === "sc_book") {
-			// Кнопка «Заказать книгу» в общем меню (entryQuestion) — тот же вход
-			// в сценарий предзаказа, что и по диплинку с лендинга (см. book_preorder
-			// в bot.command("start") выше), но без source/intent — сюда приходят не
-			// с конкретной страницы книги.
-			await ctx
-				.editMessageReplyMarkup({ reply_markup: undefined })
-				.catch(() => {});
-			log(
-				`[BOOK_PREORDER] user=${ctx.from?.id} action=sc_book messenger=telegram`,
-			);
-			await logBotMessage({
-				messenger: "telegram",
-				userId: ctx.from?.id,
-				direction: "in",
-				source: "scenario",
-				text: texts.btn_book,
-			});
-			const existingBookPreorder = ctx.session.bookPreorder;
-			const resumed = existingBookPreorder
-				? resumeBookPreorder(existingBookPreorder, texts)
-				: null;
-			// Снимаем зависший общий сценарий (консультация/гайд) — иначе после
-			// завершения предзаказа (dispatchBookPreorder трогает только
-			// bookPreorder) следующий текст снова попадёт в старый шаг
-			// консультации/гайда, см. dispatch() выше про обратный случай.
-			ctx.session.scenario = undefined;
-			await dispatchBookPreorder(
-				ctx,
-				resumed ??
-					startBookPreorder(
-						texts,
-						undefined,
-						undefined,
-						await lookupKnownContact(ctx),
-					),
-				texts,
-			);
-			return;
-		}
 
 		if (action === "start_consultation") {
 			// Кнопка «Записаться» из сообщений старого бота — сразу в флоу записи
@@ -1078,10 +882,8 @@ export function createBot({
 				message: { messenger: "telegram", userId: String(from.id), text },
 			});
 
-		// Отзыв согласия на ПДн — раньше любых сценариев (включая предзаказ книги,
-		// где текст иначе мог сохраниться, например, как имя): останавливаем
-		// сценарий, отвечаем и оставляем оператору заметку. dispatch заодно
-		// сбрасывает зависший сценарий предзаказа книги.
+		// Отзыв согласия на ПДн — раньше любых сценариев: останавливаем
+		// сценарий, отвечаем и оставляем оператору заметку.
 		if (looksLikeConsentRevocation(text)) {
 			const texts = await getScenarioTexts();
 			const out = await applyScenarioText(
@@ -1091,21 +893,6 @@ export function createBot({
 			);
 			if (out) await dispatch(ctx, out, texts);
 			else triageInBackground();
-			return;
-		}
-
-		// Активный сценарий предзаказа книги — раньше основного движка, чтобы
-		// текст на его шагах не путался с веткой консультации/гайда (см.
-		// scenario/book-preorder/engine.ts).
-		const bookPreorderState = ctx.session.bookPreorder;
-		if (bookPreorderState && bookPreorderState.step !== "done") {
-			const texts = await getScenarioTexts();
-			const bpOut = await applyBookPreorderText(bookPreorderState, text, texts);
-			if (!bpOut) {
-				triageInBackground();
-				return;
-			}
-			await dispatchBookPreorder(ctx, bpOut, texts);
 			return;
 		}
 

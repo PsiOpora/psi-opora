@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { startBookPreorder } from "./book-preorder/engine";
 import { hasRecordedConsent, needsKnownContact } from "./consent";
 import {
 	applyScenarioAction,
@@ -161,19 +160,6 @@ describe("согласие уже отмечено в CRM — экран сог�
 		expect(out.track).toEqual(["guide_click", "consent"]);
 	});
 
-	test("предзаказ книги — сразу вопрос об имени", () => {
-		const out = startBookPreorder(t, "vk", "pay", {
-			consentGranted: true,
-			consentAt: CONSENT_AT,
-		});
-		expect(out.state).toMatchObject({
-			step: "name",
-			source: "vk",
-			intent: "pay",
-			consentAt: CONSENT_AT,
-		});
-		expect(out.messages.map((m) => m.text)).toEqual([t.bp_name_question]);
-	});
 });
 
 describe("согласие в CRM не отмечено — экран согласия остаётся", () => {
@@ -204,10 +190,4 @@ describe("согласие в CRM не отмечено — экран согл�
 		expect(out.messages).toHaveLength(2);
 	});
 
-	test("предзаказ книги", () => {
-		expect(startBookPreorder(t, undefined, undefined, known).state.step).toBe(
-			"consent",
-		);
-		expect(startBookPreorder(t).state.step).toBe("consent");
-	});
 });
