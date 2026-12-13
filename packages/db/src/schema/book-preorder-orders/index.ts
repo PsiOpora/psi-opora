@@ -8,15 +8,16 @@ import {
 } from "drizzle-orm/pg-core";
 
 /**
- * Предзаказ книги «Тело берёт своё» (лендинг psi-opora.ru/telo-beret-svoe/).
+ * Исторические заказы удалённого сценария предзаказа книги «Тело берёт своё».
+ * Новые записи бот больше не создаёт; таблица сохранена ради истории и
+ * сопоставления старых телефонов в outreach.
  * Одна запись на пользователя — id = `${messenger}:${userId}` (как
  * bot_guide_deliveries), т.к. второй предзаказ от того же человека не
- * предусмотрен сценарием. orderNo — короткий номер для клиента («заказ №»),
+ * был предусмотрен сценарием. orderNo — короткий номер для клиента («заказ №»),
  * не совпадает с ID сделки Bitrix (та может не создаться/задержаться).
  *
- * dripStep/dripLastSentAt/dripDeferredAt/dripAnyClickAt обслуживают цепочку
- * напоминаний Б1–Б6 (packages/jobs/src/book-preorder-drip.ts): дата отсчёта —
- * общий для всех глобальный bot_texts-ключ book_ready_date, а не поле здесь.
+ * dripStep/dripLastSentAt/dripDeferredAt/dripAnyClickAt — исторические поля
+ * уже удалённой цепочки напоминаний Б1–Б6.
  */
 export const bookPreorderOrders = pgTable(
 	"book_preorder_orders",
@@ -36,7 +37,7 @@ export const bookPreorderOrders = pgTable(
 
 		/** reserved — бесплатная бронь, ждёт тиража; awaiting_payment — выбрал
 		 * оплату сразу и ждём вебхук; paid — оплачено; declined — отменил бронь
-		 * или отказался от согласия; cancelled зарезервировано на будущее. */
+		 * или отказался от согласия. */
 		status: text("status", {
 			enum: ["reserved", "awaiting_payment", "paid", "declined", "cancelled"],
 		})
@@ -47,10 +48,7 @@ export const bookPreorderOrders = pgTable(
 		reservedAt: timestamp("reserved_at").defaultNow().notNull(),
 		paidAt: timestamp("paid_at"),
 		declinedAt: timestamp("declined_at"),
-		/** Побочные операции вебхука об оплате (apps/bitrix-webhook) отмечаются
-		 * отдельно от paidAt — иначе повторный вебхук по уже оплаченному заказу
-		 * не смог бы доставить упавшее с первого раза уведомление клиенту или
-		 * обновление сделки в Bitrix (см. handlePayformWebhook). */
+		/** Исторические отметки удалённого вебхука об оплате. */
 		paidNotifiedAt: timestamp("paid_notified_at"),
 		dealPaidSyncedAt: timestamp("deal_paid_synced_at"),
 
@@ -58,9 +56,9 @@ export const bookPreorderOrders = pgTable(
 		preorderPriceExpiresAt: timestamp("preorder_price_expires_at"),
 		dripStep: integer("drip_step").notNull().default(0),
 		dripLastSentAt: timestamp("drip_last_sent_at"),
-		/** Клик «Не сейчас» на Б1 — по нему пропускаем Б2–Б4 (см. listDueBookPreorderDrip). */
+		/** Исторический клик «Не сейчас» на Б1. */
 		dripDeferredAt: timestamp("drip_deferred_at"),
-		/** Любой клик по кнопке на Б1–Б3 — по нему решаем, пропускать ли Б4. */
+		/** Исторический клик по кнопке на Б1–Б3. */
 		dripAnyClickAt: timestamp("drip_any_click_at"),
 
 		shippingName: text("shipping_name"),
@@ -75,9 +73,7 @@ export const bookPreorderOrders = pgTable(
 		updatedAt: timestamp("updated_at").defaultNow().notNull(),
 	},
 	(table) => [
-		// Часовой крон Б1–Б6 фильтрует по status='reserved' на каждом запуске
-		// (listReservedBookPreorderOrders) — без индекса это последовательное
-		// сканирование, которое линейно замедляется с ростом таблицы.
+		// Индекс оставлен для чтения исторических заказов по статусу.
 		index("book_preorder_orders_status_idx").on(table.status),
 	],
 );

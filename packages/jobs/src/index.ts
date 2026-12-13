@@ -7,11 +7,6 @@ export {
 	runCrmBackup,
 } from "./backup";
 export {
-	computeDueDripStep,
-	type SendBookPreorderDripResult,
-	sendBookPreorderDrip,
-} from "./book-preorder-drip";
-export {
 	type ConsultationDealUpdateResult,
 	handleConsultationDealUpdate,
 	type SendConsultationRemindersResult,

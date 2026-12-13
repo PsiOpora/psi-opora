@@ -58,7 +58,7 @@ const params = {
 	messenger: "max",
 	userId: 49043323,
 	chatId: 49043323,
-	flow: "book_preorder" as const,
+	flow: "guide" as const,
 	ymClientId: "1234567890",
 };
 

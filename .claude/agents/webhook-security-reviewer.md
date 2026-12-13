@@ -9,7 +9,7 @@ You review code that accepts HTTP requests from outside the cluster. Every paylo
 ## Scope
 
 1. Get the diff: `git diff main...HEAD` and `git diff`, filtered to `apps/bitrix-webhook`, `packages/bitrix-webhook-api`, `packages/waha`, and webhook handlers in `apps/tg-bot`, `apps/max-bot`, `apps/tg-vercel-proxy`. If empty, review the files the caller names.
-2. Read the changed handlers in full. Main entry points: `apps/bitrix-webhook/src/server.ts` (routing, WAHA HMAC check, `auth[application_token]` check), `apps/bitrix-webhook/src/message-sender.ts` + `message-sender-payload.ts`, `apps/bitrix-webhook/src/payform-webhook.ts`, `apps/bitrix-webhook/src/media-storage.ts`, `apps/bitrix-webhook/src/operator-reply-guard.ts`, `packages/bitrix-webhook-api/src/index.ts`.
+2. Read the changed handlers in full. Main entry points: `apps/bitrix-webhook/src/server.ts` (routing, WAHA HMAC check, `auth[application_token]` check), `apps/bitrix-webhook/src/message-sender.ts` + `message-sender-payload.ts`, `apps/bitrix-webhook/src/media-storage.ts`, `apps/bitrix-webhook/src/operator-reply-guard.ts`, `packages/bitrix-webhook-api/src/index.ts`.
 3. Run the existing tests for touched packages (`cd apps/bitrix-webhook && bun test`, `cd packages/waha && bun test`) and report failures.
 
 ## What to check

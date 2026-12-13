@@ -162,7 +162,7 @@ describe("matchesConsultStartParam", () => {
 	test("не путает с другими параметрами", () => {
 		expect(matchesConsultStartParam(undefined)).toBeNull();
 		expect(matchesConsultStartParam("CONSULTATION")).toBeNull();
-		expect(matchesConsultStartParam("TELOBOOK_VK")).toBeNull();
+		expect(matchesConsultStartParam("OTHER_VK")).toBeNull();
 		expect(matchesConsultStartParam("CONSULT VK")).toBeNull();
 	});
 });

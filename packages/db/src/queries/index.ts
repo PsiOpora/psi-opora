@@ -8,28 +8,6 @@ import {
 	upsertBitrixCrmLink as _upsertBitrixCrmLink,
 } from "./bitrix-crm-links";
 import {
-	claimBookPreorderDealPaidSync as _claimBookPreorderDealPaidSync,
-	claimBookPreorderPaidNotification as _claimBookPreorderPaidNotification,
-	finalizeBookPreorderDripStep as _finalizeBookPreorderDripStep,
-	getBookPreorderOrder as _getBookPreorderOrder,
-	getBookPreorderOrderByOrderNo as _getBookPreorderOrderByOrderNo,
-	listReservedBookPreorderOrders as _listReservedBookPreorderOrders,
-	markBookPreorderAwaitingPayment as _markBookPreorderAwaitingPayment,
-	markBookPreorderDeclined as _markBookPreorderDeclined,
-	markBookPreorderPaid as _markBookPreorderPaid,
-	markBookPreorderReserved as _markBookPreorderReserved,
-	recordBookPreorderDripAnyClick as _recordBookPreorderDripAnyClick,
-	recordBookPreorderDripDeferred as _recordBookPreorderDripDeferred,
-	releaseBookPreorderDealPaidSync as _releaseBookPreorderDealPaidSync,
-	releaseBookPreorderDripStep as _releaseBookPreorderDripStep,
-	releaseBookPreorderPaidNotification as _releaseBookPreorderPaidNotification,
-	reserveBookPreorderDripStep as _reserveBookPreorderDripStep,
-	setBookPreorderPriceDeadline as _setBookPreorderPriceDeadline,
-	setBookPreorderShipping as _setBookPreorderShipping,
-	upsertBookPreorderOrder as _upsertBookPreorderOrder,
-	type NewBookPreorderOrderEntry,
-} from "./book-preorder-orders";
-import {
 	getBotConnector as _getBotConnector,
 	markBotConnectorWebhookConfigured as _markBotConnectorWebhookConfigured,
 	removeBotConnector as _removeBotConnector,
@@ -174,11 +152,6 @@ export * from "./ad-touches";
 export * from "./ads";
 export * from "./backup";
 export type { BitrixCrmLink } from "./bitrix-crm-links";
-export type {
-	BookPreorderOrder,
-	BookPreorderOrderStatus,
-	NewBookPreorderOrderEntry,
-} from "./book-preorder-orders";
 export type { BotConnector } from "./bot-connectors";
 export type {
 	BotConversation,
@@ -829,105 +802,3 @@ export async function listGuideViewers(
 ) {
 	return _listGuideViewers(db, opts);
 }
-
-export async function upsertBookPreorderOrder(
-	entry: NewBookPreorderOrderEntry,
-) {
-	return _upsertBookPreorderOrder(db, entry);
-}
-
-export async function getBookPreorderOrder(messenger: string, userId: string) {
-	return _getBookPreorderOrder(db, messenger, userId);
-}
-
-export async function getBookPreorderOrderByOrderNo(orderNo: number) {
-	return _getBookPreorderOrderByOrderNo(db, orderNo);
-}
-
-export async function listReservedBookPreorderOrders() {
-	return _listReservedBookPreorderOrders(db);
-}
-
-export async function markBookPreorderAwaitingPayment(
-	id: string,
-	patch: Parameters<typeof _markBookPreorderAwaitingPayment>[2],
-	expectedStatus?: "reserved",
-) {
-	return _markBookPreorderAwaitingPayment(db, id, patch, expectedStatus);
-}
-
-export async function markBookPreorderPaid(orderNo: number) {
-	return _markBookPreorderPaid(db, orderNo);
-}
-
-export async function claimBookPreorderPaidNotification(id: string) {
-	return _claimBookPreorderPaidNotification(db, id);
-}
-
-export async function releaseBookPreorderPaidNotification(id: string) {
-	return _releaseBookPreorderPaidNotification(db, id);
-}
-
-export async function claimBookPreorderDealPaidSync(id: string) {
-	return _claimBookPreorderDealPaidSync(db, id);
-}
-
-export async function releaseBookPreorderDealPaidSync(id: string) {
-	return _releaseBookPreorderDealPaidSync(db, id);
-}
-
-export async function markBookPreorderDeclined(
-	id: string,
-	expectedStatus?: "reserved",
-) {
-	return _markBookPreorderDeclined(db, id, expectedStatus);
-}
-
-/** Возвращает заказ предзаказа в статус брони. */
-export async function markBookPreorderReserved(id: string) {
-	return _markBookPreorderReserved(db, id);
-}
-
-export async function setBookPreorderShipping(
-	id: string,
-	shipping: Parameters<typeof _setBookPreorderShipping>[2],
-) {
-	return _setBookPreorderShipping(db, id, shipping);
-}
-
-export async function setBookPreorderPriceDeadline(
-	id: string,
-	preorderPriceExpiresAt: Date,
-) {
-	return _setBookPreorderPriceDeadline(db, id, preorderPriceExpiresAt);
-}
-
-export async function reserveBookPreorderDripStep(
-	id: string,
-	previousStep: number,
-	nextStep: number,
-) {
-	return _reserveBookPreorderDripStep(db, id, previousStep, nextStep);
-}
-
-export async function finalizeBookPreorderDripStep(id: string, step: number) {
-	return _finalizeBookPreorderDripStep(db, id, step);
-}
-
-export async function releaseBookPreorderDripStep(
-	id: string,
-	claimedStep: number,
-	previousStep: number,
-) {
-	return _releaseBookPreorderDripStep(db, id, claimedStep, previousStep);
-}
-
-export async function recordBookPreorderDripDeferred(id: string) {
-	return _recordBookPreorderDripDeferred(db, id);
-}
-
-export async function recordBookPreorderDripAnyClick(id: string) {
-	return _recordBookPreorderDripAnyClick(db, id);
-}
-
-export { withBookPreorderOrderLock } from "./book-preorder-lock";

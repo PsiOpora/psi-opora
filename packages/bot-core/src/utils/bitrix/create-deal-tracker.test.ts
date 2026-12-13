@@ -58,7 +58,7 @@ const data = {
 	messenger: "max",
 	telegramUserId: 100,
 	chatId: 100,
-	flow: "book_preorder" as const,
+	flow: "guide" as const,
 	categoryId: 8,
 	stageId: "C8:NEW",
 };

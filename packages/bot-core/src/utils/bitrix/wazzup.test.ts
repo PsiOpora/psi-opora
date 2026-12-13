@@ -182,9 +182,9 @@ describe("buildWazzupContactUpdate", () => {
 });
 
 describe("canAdoptWazzupDeal", () => {
-	const preorder = {
+	const customPipeline = {
 		...data,
-		flow: "book_preorder" as const,
+		flow: "guide" as const,
 		categoryId: 8,
 		stageId: "C8:NEW",
 	};
@@ -208,17 +208,22 @@ describe("canAdoptWazzupDeal", () => {
 			data,
 			false,
 		],
-		["предзаказ: неразобранная сделка переносится", wazzupDeal, preorder, true],
 		[
-			"предзаказ: сделка уже в его воронке",
-			{ ...wazzupDeal, categoryId: 8, stageId: "C8:UC_0HJ3ZP" },
-			preorder,
+			"кастомная воронка: неразобранная сделка переносится",
+			wazzupDeal,
+			customPipeline,
 			true,
 		],
 		[
-			"предзаказ: менеджер уже ведёт сделку по другому продукту",
+			"кастомная воронка: сделка уже в ней",
+			{ ...wazzupDeal, categoryId: 8, stageId: "C8:UC_0HJ3ZP" },
+			customPipeline,
+			true,
+		],
+		[
+			"кастомная воронка: менеджер уже ведёт сделку по другому продукту",
 			{ ...wazzupDeal, stageId: "PREPAYMENT_INVOICE" },
-			preorder,
+			customPipeline,
 			false,
 		],
 	])("%s", (_name, deal, dealData, expected) => {
@@ -270,14 +275,14 @@ describe("adoptWazzupDeal", () => {
 		expect(body("crm.deal.update").fields).not.toHaveProperty("TITLE");
 	});
 
-	test("предзаказ переносит неразобранную сделку в свою воронку через crm.item.update", async () => {
-		const preorder = {
+	test("заявка с кастомной воронкой переносит неразобранную сделку через crm.item.update", async () => {
+		const customPipeline = {
 			...data,
-			flow: "book_preorder" as const,
+			flow: "guide" as const,
 			categoryId: 8,
 			stageId: "C8:NEW",
 		};
-		await adoptWazzupDeal(wazzupDeal, fields, preorder, "max");
+		await adoptWazzupDeal(wazzupDeal, fields, customPipeline, "max");
 		expect(body("crm.item.update")).toEqual({
 			entityTypeId: 2,
 			id: 6124,
