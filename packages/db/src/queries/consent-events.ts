@@ -13,9 +13,12 @@ export async function insertConsentEvent(
 		id?: string;
 	},
 ): Promise<string> {
-	if (!db) return entry.id ?? "";
+	if (!db) throw new Error("База согласий недоступна");
 	const id = entry.id ?? crypto.randomUUID();
-	await db.insert(consentEvents).values({ ...entry, id });
+	await db
+		.insert(consentEvents)
+		.values({ ...entry, id })
+		.onConflictDoNothing({ target: consentEvents.id });
 	return id;
 }
 

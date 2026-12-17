@@ -98,7 +98,7 @@ function mskDateKey(now: Date): string {
 }
 
 export function consentLogFileName(now: Date): string {
-	return `consent-events-${mskDateKey(now)}.csv`;
+	return `consent-events-${mskDateKey(now)}-${crypto.randomUUID()}.csv`;
 }
 
 /** Загружает CSV в каталог FTP. Отдельная функция нужна и для тестов. */
@@ -159,6 +159,11 @@ export async function exportConsentLogToFtp(
 		return { status: "disabled", exported: 0 };
 	}
 
+	if (env.NODE_ENV === "production" && !config.secure) {
+		throw new Error(
+			"Для выгрузки согласий в production требуется CONSENT_LOG_FTP_SECURE=true",
+		);
+	}
 	const listEvents = deps.listEvents ?? listPendingConsentEvents;
 	const markExported = deps.markExported ?? markConsentEventsExported;
 	const upload = deps.upload ?? uploadConsentLogToFtp;

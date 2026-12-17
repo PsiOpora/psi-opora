@@ -51,6 +51,9 @@ export type ScenarioIssue = "eating" | "ocd" | "other";
 
 export interface ScenarioState {
 	step: ScenarioStep;
+	consentTextVersion?: string;
+	confirmToken?: string;
+	pendingApplication?: boolean;
 	/** Выбранная целевая ветка сценария. */
 	flow?: ScenarioFlow;
 	audience?: ScenarioAudience;
@@ -124,6 +127,7 @@ export interface ScenarioButton {
 	label: string;
 	/** Callback action для кнопок сценария. У URL-кнопок действия нет. */
 	action?: ScenarioAction;
+	confirmToken?: string;
 	/** Внешняя ссылка — рендерится нативной URL-кнопкой мессенджера. */
 	url?: string;
 }

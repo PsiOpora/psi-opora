@@ -6,17 +6,6 @@ const LOCK_TTL_MS = 20_000;
 // продление успеет выполниться точно вовремя.
 const RENEW_INTERVAL_MS = 7_000;
 const POLL_INTERVAL_MS = 150;
-// Короче LOCK_TTL_MS и не завязан на него: ждём столько же, сколько сами
-// готовы терпеть задержку ответа боту (ориентир — таймаут TG-вебхука,
-// см. apps/tg-bot/src/server.ts, onTimeout: 15_000). Если держатель лока
-// жив и продлевает его — это осознанный компромисс: изредка второй апдейт
-// того же пользователя, пришедший во время необычно долгой обработки
-// первого (скачивание аватара, вызов Bitrix, вложенный LLM-запрос), отвалится
-// с ошибкой вместо того, чтобы ждать дальше. Это безопаснее, чем раньше:
-// раньше по таймауту код тихо выполнял fn() без лока и воспроизводил ту
-// самую гонку, которую лок должен закрывать (зацикливание шага согласия,
-// задвоенные заявки).
-const MAX_WAIT_MS = 12_000;
 
 // Снятие/продление лока — атомарно через Lua-скрипт (compare-and-delete /
 // compare-and-expire по токену), а не отдельными GET+DEL/PEXPIRE: иначе
@@ -50,11 +39,7 @@ return 0
  * обработки апдейта, включая session-middleware, так что второй апдейт
  * ждёт, пока первый полностью дочитает и допишет сессию.
  *
- * Если дождаться лока не удалось (MAX_WAIT_MS) — бросает ошибку вместо
- * того, чтобы тихо выполнить fn() без лока: лучше явно уронить апдейт
- * (адаптеры уже ловят такие ошибки в bot.catch и отвечают "что-то пошло не
- * так") и воспроизвести гонку, которую лок должен закрывать.
- *
+ * Ждём освобождения или истечения TTL: polling уже мог подтвердить апдейт.
  * Без Redis (локальная разработка/тесты) — no-op, просто выполняет fn.
  */
 export async function withUserLock<T>(
@@ -66,19 +51,12 @@ export async function withUserLock<T>(
 
 	const lockKey = `lock:session:${key}`;
 	const token = crypto.randomUUID();
-	const deadline = Date.now() + MAX_WAIT_MS;
-
 	let acquired = false;
 	while (!acquired) {
 		acquired = Boolean(
 			await redis.set(lockKey, token, { nx: true, px: LOCK_TTL_MS }),
 		);
 		if (acquired) break;
-		if (Date.now() >= deadline) {
-			throw new Error(
-				`[lock] не удалось получить ${lockKey} за ${MAX_WAIT_MS}мс`,
-			);
-		}
 		await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
 	}
 

@@ -23,15 +23,14 @@ import {
 	logSlowUpdate,
 	looksLikeConsentRevocation,
 	looksLikeDiagnosticConsent,
-	matchesScenarioStartParam,
 	needsKnownContact,
 	parseStageConsentPayload,
 	releaseCallbackClick,
 	rememberYandexMetrikaVisitor,
+	resolveBotStart,
 	resolveGuideCampaignStart,
 	resolveGuideFile,
 	resolveKnownContact,
-	resolveStartUtm,
 	SCENARIO_ACTIONS,
 	type ScenarioMessage,
 	type ScenarioOutput,
@@ -279,7 +278,14 @@ function toMaxKeyboard(message: ScenarioMessage) {
 			if (button.url) {
 				buttons.push(Keyboard.button.link(button.label, button.url));
 			} else if (button.action) {
-				buttons.push(Keyboard.button.callback(button.label, button.action));
+				buttons.push(
+					Keyboard.button.callback(
+						button.label,
+						button.confirmToken
+							? `sc_confirm:${button.confirmToken}`
+							: button.action,
+					),
+				);
 			}
 		}
 		return buttons;
@@ -520,6 +526,7 @@ export function createMaxBot({
 	) => {
 		ctx.session.scenario = out.state;
 		await dispatchScenarioOutput(out, {
+			redis,
 			messenger: "max",
 			// Bitrix-коннектор получает в качестве chat.id именно user_id (см.
 			// комментарий у mirrorToOpenLine ниже) — тот же ID используем
@@ -636,10 +643,7 @@ export function createMaxBot({
 			delete ctx.session.operatorMode;
 		}
 
-		// Целевые метки из ТЗ: consult/free_group/paid_group/guide/book (+
-		// источник через `_`). Кнопка «Записаться» мини-приложения использует
-		// тот же consult и поэтому попадает сюда же.
-		const target = matchesScenarioStartParam(startParam);
+		const { target, resolved, utm } = await resolveBotStart(startParam);
 		if (target) {
 			if (target.source) ctx.session.source = target.source;
 			log(
@@ -657,9 +661,6 @@ export function createMaxBot({
 			return;
 		}
 
-		const resolved = startParam
-			? await resolveGuideCampaignStart(startParam)
-			: null;
 		if (resolved) {
 			const { campaign, source } = resolved;
 			log(
@@ -678,7 +679,7 @@ export function createMaxBot({
 			return;
 		}
 
-		const utm = await resolveStartUtm(startParam);
+		if (!utm) return;
 		if (utm.campaign) ctx.session.campaign = utm.campaign;
 		if (utm.source) ctx.session.source = utm.source;
 
@@ -845,55 +846,67 @@ export function createMaxBot({
 	}
 
 	for (const action of SCENARIO_ACTIONS) {
-		bot.action(action, async (ctx) => {
-			const appCtx = ctx as AppContext;
-			await appCtx.answerOnCallback({}).catch(() => {});
+		bot.action(
+			action === "sc_confirm" ? /^sc_confirm(?::([a-f0-9-]+))?$/ : action,
+			async (ctx) => {
+				const appCtx = ctx as AppContext;
+				const confirmToken =
+					action === "sc_confirm" ? appCtx.match?.[1] : undefined;
+				await appCtx.answerOnCallback({}).catch(() => {});
 
-			const texts = await getScenarioTexts();
-			const state = appCtx.session.scenario;
-			const guideCampaign = state?.campaignId
-				? await loadGuideCampaignContext(state.campaignId)
-				: null;
-			// Ищем клиента в CRM только там, где это что-то меняет (см.
-			// needsKnownContact): перед экраном согласия — если оно уже отмечено
-			// в карточке, экран пропускается; на согласии флоу консультации —
-			// известные имя/телефон/email подставятся вместо повторных вопросов.
-			const knownContact = needsKnownContact(state, action)
-				? await lookupKnownContact(appCtx)
-				: null;
-			let out = state
-				? applyScenarioAction(state, action, texts, guideCampaign, knownContact)
-				: null;
-			// Согласие из старого сообщения без активного сценария —
-			// начинаем запись заново с актуального вопроса о согласии. Если
-			// сценарий идёт и просто ушёл дальше шага согласия (повторный тап по
-			// старой кнопке) — игнорируем, иначе клиента перебрасывает на экран
-			// согласия и ломает выбранную ветку (гайд → запись).
-			if (
-				!out &&
-				action === "consent_agree" &&
-				(!state || state.step === "done")
-			) {
-				out = startConsultation(texts);
-			}
-			// null — кнопка от прошлого шага (устаревшее сообщение), игнорируем
-			if (!out) return;
-			// Осмысленное нажатие кнопки — явный возврат клиента к автоматическому сценарию.
-			delete appCtx.session.operatorMode;
+				const texts = await getScenarioTexts();
+				const state = appCtx.session.scenario;
+				const guideCampaign = state?.campaignId
+					? await loadGuideCampaignContext(state.campaignId)
+					: null;
+				// Ищем клиента в CRM только там, где это что-то меняет (см.
+				// needsKnownContact): перед экраном согласия — если оно уже отмечено
+				// в карточке, экран пропускается; на согласии флоу консультации —
+				// известные имя/телефон/email подставятся вместо повторных вопросов.
+				const knownContact = needsKnownContact(state, action)
+					? await lookupKnownContact(appCtx)
+					: null;
+				let out = state
+					? applyScenarioAction(
+							state,
+							action,
+							texts,
+							guideCampaign,
+							knownContact,
+							confirmToken,
+						)
+					: null;
+				// Согласие из старого сообщения без активного сценария —
+				// начинаем запись заново с актуального вопроса о согласии. Если
+				// сценарий идёт и просто ушёл дальше шага согласия (повторный тап по
+				// старой кнопке) — игнорируем, иначе клиента перебрасывает на экран
+				// согласия и ломает выбранную ветку (гайд → запись).
+				if (
+					!out &&
+					action === "consent_agree" &&
+					(!state || state.step === "done")
+				) {
+					out = startConsultation(texts);
+				}
+				// null — кнопка от прошлого шага (устаревшее сообщение), игнорируем
+				if (!out) return;
+				// Осмысленное нажатие кнопки — явный возврат клиента к автоматическому сценарию.
+				delete appCtx.session.operatorMode;
 
-			log(
-				`[SCENARIO] user=${appCtx.user?.user_id} action=${action} messenger=max`,
-			);
-			await logBotMessage({
-				messenger: "max",
-				userId: appCtx.user?.user_id,
-				direction: "in",
-				source: "scenario",
-				text: actionLabel(action, texts),
-			});
-			await dispatch(appCtx, out, texts, guideCampaign);
-			await removeCallbackButtons(appCtx);
-		});
+				log(
+					`[SCENARIO] user=${appCtx.user?.user_id} action=${action} messenger=max`,
+				);
+				await logBotMessage({
+					messenger: "max",
+					userId: appCtx.user?.user_id,
+					direction: "in",
+					source: "scenario",
+					text: actionLabel(action, texts),
+				});
+				await dispatch(appCtx, out, texts, guideCampaign);
+				await removeCallbackButtons(appCtx);
+			},
+		);
 	}
 
 	bot.on("message_created", async (ctx) => {
@@ -1063,16 +1076,20 @@ export function createMaxBot({
 				triageInBackground();
 				return;
 			}
-			const texts = await getScenarioTexts();
-			await replyWithFallback(appCtx, texts.operator_handoff);
-			await logBotMessage({
-				messenger: "max",
-				userId,
-				direction: "out",
-				source: "scenario",
-				text: texts.operator_handoff,
-			});
 			appCtx.session.operatorMode = true;
+			try {
+				const texts = await getScenarioTexts();
+				await replyWithFallback(appCtx, texts.operator_handoff);
+				await logBotMessage({
+					messenger: "max",
+					userId,
+					direction: "out",
+					source: "scenario",
+					text: texts.operator_handoff,
+				});
+			} catch (error) {
+				console.error("[operator] уведомление не отправлено", error);
+			}
 		};
 
 		// Отзыв согласия на ПДн — раньше любых сценариев,

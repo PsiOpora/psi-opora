@@ -1,4 +1,5 @@
 import { CreateTaskWorkflow } from "@hatchet-dev/typescript-sdk/v1";
+import { createRedisClient, retryConsentEvents } from "@psi-opora/bot-core";
 import { sendGuideFollowUps } from "../guide-follow-ups";
 import { runSteps } from "./run-steps";
 
@@ -16,6 +17,10 @@ export const hourlyDrips = CreateTaskWorkflow({
 	executionTimeout: "20m",
 	fn: async () =>
 		runSteps({
+			consentEvents: async () => {
+				await retryConsentEvents(createRedisClient());
+				return {};
+			},
 			guideFollowUps: async () => ({ ...(await sendGuideFollowUps()) }),
 		}),
 });

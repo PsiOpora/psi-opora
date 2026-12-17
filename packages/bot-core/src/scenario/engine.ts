@@ -97,6 +97,16 @@ const ACTION_TO_FLOW: Partial<Record<ScenarioAction, ScenarioFlow>> = {
 	sc_book: "book",
 };
 
+function hashTextVersion(value: string): string {
+	// Маленький стабильный hash редакции текста — не криптография, а версия
+	// формулировки, чтобы в журнале было видно, с чем именно согласился клиент.
+	let hash = 5381;
+	for (let i = 0; i < value.length; i++) {
+		hash = (hash * 33) ^ value.charCodeAt(i);
+	}
+	return (hash >>> 0).toString(36);
+}
+
 function output(
 	state: ScenarioState,
 	messages: ScenarioMessage[],
@@ -112,6 +122,18 @@ function output(
 		>
 	> = {},
 ): ScenarioOutput {
+	for (const message of messages) {
+		for (const button of message.buttons?.flat() ?? []) {
+			if (button.action === "consent_agree" || button.action === "sc_sub_yes") {
+				const type = button.action === "consent_agree" ? "pdn" : "ads";
+				state.consentTextVersion = `${type}_v1_${hashTextVersion(message.text)}`;
+			}
+			if (button.action === "sc_confirm" && state.flow === "paid_group") {
+				state.confirmToken = crypto.randomUUID();
+				button.confirmToken = state.confirmToken;
+			}
+		}
+	}
 	return {
 		state,
 		messages,
@@ -318,7 +340,7 @@ export function startTargetFlow(
 		return deliverOpenMaterial(baseState, t, [], initialTrack);
 	}
 
-	const sessionConsentAt = options.consentAt;
+	const sessionConsentAt = knownContact == null ? options.consentAt : undefined;
 	const crmConsent = hasRecordedConsent(knownContact);
 	const leading: ScenarioMessage[] = [];
 	if (crmConsent) leading.push(...greetingForKnownContact(knownContact));
@@ -330,7 +352,7 @@ export function startTargetFlow(
 
 	if (crmConsent || sessionConsentAt) {
 		return proceedAfterConsent(baseState, t, {
-			consentAt: knownContact?.consentAt ?? sessionConsentAt,
+			consentAt: crmConsent ? knownContact.consentAt : sessionConsentAt,
 			knownContact,
 			leading,
 			track: [...initialTrack, "consent"],
@@ -669,7 +691,7 @@ function looksLikeFreeformQuestion(text: string): boolean {
 	const value = text.trim().toLowerCase();
 	return (
 		value.includes("?") ||
-		/^(а\s+)?(как|что|когда|где|куда|почему|зачем|сколько|можно|кто|какой|какие|есть ли)\b/.test(
+		/^(а\s+)?(как|что|когда|где|куда|почему|зачем|сколько|можно|кто|какой|какие|есть ли)(?=\s|$|\p{P})/u.test(
 			value,
 		)
 	);
@@ -689,7 +711,9 @@ export function applyScenarioAction(
 	 * минимизации повторного сбора данных. Когда адаптеру его искать — см.
 	 * needsKnownContact. */
 	knownContact?: KnownContact | null,
+	confirmToken?: string,
 ): ScenarioOutput | null {
+	if (state.pendingApplication) return null;
 	// Возврат в меню и смена целевой ветки — явные действия клиента, поэтому
 	// разрешены из конечных/промежуточных экранов и являются также явным
 	// выходом из режима оператора (адаптер сбрасывает operatorMode).
@@ -753,6 +777,12 @@ export function applyScenarioAction(
 
 		case "confirm": {
 			if (action !== "sc_confirm") return null;
+			if (
+				state.flow === "paid_group"
+					? !confirmToken || confirmToken !== state.confirmToken
+					: confirmToken
+			)
+				return null;
 			return continueApplication(mergeKnownContact(state, knownContact), t);
 		}
 
@@ -880,6 +910,7 @@ export async function applyScenarioText(
 			...state,
 			step: "done",
 			consentRevoked: true,
+			pendingApplication: undefined,
 			consentAt: undefined,
 		};
 		const funnelStep: FunnelStep | null =
@@ -901,6 +932,13 @@ export async function applyScenarioText(
 		};
 	}
 
+	if (state.pendingApplication) {
+		if (!/^повторить$/i.test(text.trim())) return null;
+		return submitApplicationLead(
+			{ ...state, pendingApplication: undefined },
+			t,
+		);
+	}
 	// Вопрос своими словами не должен попасть в имя/телефон/email как значение
 	// поля — такой диалог передаётся оператору на уровне адаптера.
 	if (

@@ -91,12 +91,17 @@ async function fetchKnownContact(
 	const consentAt = consentGranted
 		? parsed.data[CONSENT_PDN_DATE_FIELD]
 		: undefined;
-	if (!name && !phone && !email && !consentGranted) return null;
+	if (!name && !phone && !email && !consentGranted && flag === undefined)
+		return null;
 	return {
 		name,
 		phone,
 		email,
-		...(consentGranted ? { consentGranted, consentAt } : {}),
+		...(consentGranted
+			? { consentGranted, consentAt }
+			: flag === false
+				? { consentGranted: false }
+				: {}),
 	};
 }
 

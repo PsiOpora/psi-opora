@@ -8,6 +8,7 @@ export {
 } from "./bot";
 export {
 	dispatchScenarioOutput,
+	retryConsentEvents,
 	type ScenarioDispatchDeps,
 } from "./scenario/dispatch";
 export {
@@ -18,8 +19,8 @@ export {
 	type GuideCampaignContext,
 	hasRecordedConsent,
 	isScenarioAction,
-	looksLikeConsentRevocation,
 	type KnownContact,
+	looksLikeConsentRevocation,
 	needsKnownContact,
 	SCENARIO_ACTIONS,
 	type ScenarioAction,
@@ -50,7 +51,10 @@ export {
 	looksLikeDiagnosticConsent,
 	resolveGuideCampaignStart,
 } from "./scenario/guide-campaign";
-export { resolveStartUtm } from "./scenario/marketing-campaign";
+export {
+	resolveBotStart,
+	resolveStartUtm,
+} from "./scenario/marketing-campaign";
 export {
 	DEFAULT_SCENARIO_TEXTS,
 	GUIDE_FILE_NAME_KEY,
@@ -153,6 +157,11 @@ export {
 	updateMessageInOpenLine,
 } from "./utils/bitrix";
 export {
+	claimCallbackClick,
+	completeCallbackClick,
+	releaseCallbackClick,
+} from "./utils/callback-dedupe";
+export {
 	type SubmitContactParams,
 	type SubmitDealParams,
 	submitBitrixContact,
@@ -181,11 +190,6 @@ export {
 	guideOpenToken,
 } from "./utils/guide-link";
 export { withUserLock } from "./utils/lock";
-export {
-	claimCallbackClick,
-	completeCallbackClick,
-	releaseCallbackClick,
-} from "./utils/callback-dedupe";
 export {
 	type BotMessageDirection,
 	type BotMessageLogEntry,

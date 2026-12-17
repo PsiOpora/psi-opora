@@ -227,7 +227,7 @@ describe("resolveKnownContact", () => {
 		});
 
 		expect(known?.name).toBe("Иван");
-		expect(known?.consentGranted).toBeUndefined();
+		expect(known?.consentGranted).toBe(false);
 	});
 
 	test("флажок снят, а дата согласия осталась — согласия нет (отзыв перевешивает дату)", async () => {
@@ -244,7 +244,7 @@ describe("resolveKnownContact", () => {
 		});
 
 		expect(known?.name).toBe("Иван");
-		expect(known?.consentGranted).toBeUndefined();
+		expect(known?.consentGranted).toBe(false);
 		expect(known?.consentAt).toBeUndefined();
 	});
 

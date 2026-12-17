@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ConsentEvent } from "@psi-opora/db/queries";
+
 process.env.POSTGRES_URL ||= "postgres://localhost:1/postgres";
 
 const { consentEventsToCsv, consentLogFileName, exportConsentLogToFtp } =
@@ -45,9 +46,10 @@ describe("consent log export", () => {
 	});
 
 	test("имя файла — дата по Москве", () => {
-		expect(consentLogFileName(new Date("2026-12-16T21:30:00.000Z"))).toBe(
-			"consent-events-2026-12-17.csv",
-		);
+		const now = new Date("2026-12-16T21:30:00.000Z");
+		const name = consentLogFileName(now);
+		expect(name).toMatch(/^consent-events-2026-12-17-[\da-f-]+\.csv$/);
+		expect(consentLogFileName(now)).not.toBe(name);
 	});
 
 	test("после успешной загрузки события помечаются exported", async () => {
@@ -67,9 +69,9 @@ describe("consent log export", () => {
 		expect(result).toEqual({
 			status: "uploaded",
 			exported: 1,
-			fileName: "consent-events-2026-12-17.csv",
+			fileName: calls[0],
 		});
-		expect(calls).toEqual(["consent-events-2026-12-17.csv"]);
+		expect(calls).toHaveLength(1);
 		expect(marked).toEqual([["e1"]]);
 	});
 

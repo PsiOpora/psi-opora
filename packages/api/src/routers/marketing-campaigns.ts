@@ -17,7 +17,7 @@ import {
  * Слова с собственным сценарием бота: бот обрабатывает их раньше
  * маркетинговых кампаний, ссылка с таким словом вела бы не в стандартный сценарий.
  */
-const RESERVED_CODES = new Set(["CONSULT"]);
+const RESERVED_CODES = new Set(["CONSULT", "GUIDE", "BOOK"]);
 
 /** Postgres: unique_violation — см. code UNIQUE в marketing_campaigns. */
 function isDuplicateCodeError(err: unknown): boolean {
@@ -85,7 +85,16 @@ export const marketingCampaignsRouter = router({
 		.input(updateMarketingCampaignSchema)
 		.handler(async ({ input }) => {
 			const { id, sources, ...patch } = input;
-			if (patch.code) await assertCodeAvailable(patch.code);
+			if (
+				patch.code &&
+				!(
+					RESERVED_CODES.has(patch.code.toUpperCase()) &&
+					(await listMarketingCampaigns()).some(
+						(row) => row.id === id && row.code === patch.code,
+					)
+				)
+			)
+				await assertCodeAvailable(patch.code);
 			try {
 				await updateMarketingCampaign(id, {
 					...patch,
@@ -109,4 +118,3 @@ export const marketingCampaignsRouter = router({
 			return { ok: true };
 		}),
 });
-

@@ -45,21 +45,20 @@ const OPENLINE_TIMEOUT_MS = 15_000;
 export async function runBotBackgroundTask(
 	task: BotBackgroundTask,
 	deps: BotBackgroundDeps,
-): Promise<void> {
+): Promise<boolean> {
 	switch (task.type) {
 		case "openline":
-			await withTimeout(
+			return withTimeout(
 				deliverMessageToOpenLine(deps.bitrixApi, task.data, task.kind),
 				OPENLINE_TIMEOUT_MS,
 				"imconnector",
 			);
-			return;
 		case "crm-enrichment":
 			await (deps.enrichCrm ?? enrichCrmFromClientMessage)(task.message);
-			return;
+			return false;
 		case "triage":
 			await triageOffScriptMessage(task.message);
-			return;
+			return false;
 	}
 }
 
@@ -99,7 +98,7 @@ export function createBotBackgroundQueue(
 	deps: BotBackgroundDeps & {
 		enqueue?: EnqueueBotTask;
 		/** Подмена исполнителя задач в тестах. */
-		runTask?: (task: BotBackgroundTask) => Promise<void>;
+		runTask?: (task: BotBackgroundTask) => Promise<boolean> | Promise<void>;
 	},
 ): BotBackgroundQueue {
 	const run = deps.runTask ?? ((task) => runBotBackgroundTask(task, deps));
@@ -167,8 +166,7 @@ export function createBotBackgroundQueue(
 			});
 			chain(openLineTails, chatKey, async () => {
 				try {
-					await run(task);
-					resolveDelivered(true);
+					resolveDelivered((await run(task)) === true);
 				} catch (err) {
 					console.error(
 						`[bitrix] не удалось переслать сообщение ${chatKey} в Открытую линию: ${(err as Error).message}`,

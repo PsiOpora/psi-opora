@@ -1,4 +1,8 @@
-import { appendDealComment } from "@psi-opora/bot-core";
+import {
+	appendDealComment,
+	type ConsultationSession,
+	createRedisClient,
+} from "@psi-opora/bot-core";
 import {
 	insertBotMessage,
 	listDueGuideFollowUps,
@@ -52,9 +56,14 @@ export async function sendGuideFollowUps(): Promise<SendGuideFollowUpsResult> {
 	let sent = 0;
 	let errors = 0;
 
-	for (const { delivery, campaign } of due) {
+	for (const { delivery, campaign, sessionKey } of due) {
 		const messenger = delivery.messenger as Messenger;
 		try {
+			if (
+				(await createRedisClient().get<ConsultationSession>(sessionKey))
+					?.operatorMode
+			)
+				continue;
 			const externalId = await sendMessengerMessage(
 				messenger,
 				delivery.userId,

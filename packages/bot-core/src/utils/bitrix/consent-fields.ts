@@ -47,7 +47,7 @@ export async function findContactFieldByLabels(
 ): Promise<string | undefined> {
 	const result = await bitrixPost<unknown>(
 		"crm.contact.userfield.list",
-		{},
+		{ filter: { LANG: "ru" } },
 		messenger,
 	);
 	const wanted = labels.map(normalizeLabel).filter(Boolean);

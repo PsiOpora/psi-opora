@@ -61,6 +61,7 @@ export async function getBotGuideDelivery(
 }
 
 export interface DueGuideFollowUp {
+	sessionKey: string;
 	delivery: BotGuideDelivery;
 	campaign: typeof botGuideCampaigns.$inferSelect;
 }
@@ -91,7 +92,13 @@ export async function listDueGuideFollowUps(
 				sql`${botGuideDeliveries.deliveredAt} <= now() - (${botGuideCampaigns.followUpDelayDays} || ' days')::interval`,
 			),
 		);
-	return rows;
+	return rows.map((row) => ({
+		...row,
+		sessionKey:
+			row.delivery.messenger === "telegram"
+				? (row.delivery.chatId ?? row.delivery.userId)
+				: row.delivery.userId,
+	}));
 }
 
 export async function markGuideFollowUpSent(

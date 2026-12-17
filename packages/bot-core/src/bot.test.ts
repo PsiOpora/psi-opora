@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
-import { dbQueryMocks } from "../tests/db-queries-mock";
 import { GrammyError, HttpError, InputFile, type StorageAdapter } from "grammy";
+import { dbQueryMocks } from "../tests/db-queries-mock";
 import type { ConsultationSession } from "./types/context";
 import type {
 	BotBackgroundQueue,
@@ -63,7 +63,8 @@ mock.module("@psi-opora/db/queries", () => ({
 				: null,
 		),
 	getBotGuideCampaignByKeyword: () => Promise.resolve(null),
-	getMarketingCampaignByCode: () => Promise.resolve(null),
+	getMarketingCampaignByCode: (code: string) =>
+		Promise.resolve(code.toLowerCase() === "book" ? { code: "BOOK" } : null),
 	getPendingGuideDiagnosticDelivery: () => Promise.resolve(null),
 	markGuideDiagnosticRequested: () => Promise.resolve(),
 	upsertBotGuideDelivery: () => Promise.resolve(),
@@ -79,6 +80,10 @@ mock.module("@psi-opora/db/queries", () => ({
 	listAdTouchesForClient: () => Promise.resolve([]),
 }));
 
+mock.module("./utils/consultation-deal", () => ({
+	submitConsultationDeal: async () => 123,
+	submitBitrixContact: async () => null,
+}));
 const { createBot, sendTelegramScenarioMessage } = await import("./bot");
 const { createBotBackgroundQueue } = await import("./utils/background-tasks");
 const { DEFAULT_SCENARIO_TEXTS: t } = await import("./scenario/texts");
@@ -217,15 +222,11 @@ test.each([true, false])(
 		await bot.handleUpdate(textUpdate("+7 999 123-45-67"));
 
 		if (legacy) {
-			// Сценарий из legacy-предзаказа удалён миграцией, поэтому свободный
-			// текст — это обращение к оператору по новым правилам.
-			expect(sentMessages(sent).map((call) => call.payload.text)).toEqual([
-				t.operator_handoff,
-			]);
+			// Без коннектора подтверждения передачи нет.
+			expect(sentMessages(sent)).toEqual([]);
 			expect(stored).toEqual({
 				step: "name",
 				source: "VK",
-				operatorMode: true,
 			});
 		} else {
 			expect(sentMessages(sent).map((call) => call.payload.text)).toEqual([
@@ -731,4 +732,30 @@ describe("PDF-гайд в Telegram", () => {
 			guideId: "g1",
 		});
 	});
+});
+
+test("BOOK_VK остаётся кампанией, book — целевой меткой", async () => {
+	const { resolveBotStart } = await import("./scenario/marketing-campaign");
+	expect(await resolveBotStart("BOOK_VK")).toEqual({
+		utm: { campaign: "BOOK", source: "VK" },
+	});
+	expect(await resolveBotStart("book")).toEqual({ target: { flow: "book" } });
+});
+test("сбой уведомления не отменяет передачу оператору", async () => {
+	let stored: ConsultationSession = { step: "name" };
+	const { bot } = makeBot(
+		{
+			read: () => stored,
+			write: (_, value) => {
+				stored = value;
+			},
+			delete: () => {},
+		},
+		createBotBackgroundQueue({ runTask: async () => true }),
+		(method) => {
+			if (method === "sendMessage") throw new Error("offline");
+		},
+	);
+	await bot.handleUpdate(textUpdate("Вопрос?"));
+	expect(stored.operatorMode).toBe(true);
 });

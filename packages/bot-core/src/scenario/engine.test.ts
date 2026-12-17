@@ -259,8 +259,23 @@ describe("ветки групп", () => {
 			consentAt: "2026-10-17T10:00:00Z",
 		});
 		expect(start.state.step).toBe("confirm");
-		const out = action(start, "sc_confirm");
-		expect(out.state.step).toBe("subscribe");
+		const token = start.messages
+			.flatMap((m) => m.buttons?.flat() ?? [])
+			.find((btn) => btn.action === "sc_confirm")?.confirmToken;
+		expect(applyScenarioAction(start.state, "sc_confirm", t)).toBeNull();
+		expect(
+			applyScenarioAction(start.state, "sc_confirm", t, null, null, "stale"),
+		).toBeNull();
+		const out = applyScenarioAction(
+			start.state,
+			"sc_confirm",
+			t,
+			null,
+			null,
+			token,
+		);
+		expect(out?.state.step).toBe("subscribe");
+		if (!out) throw new Error("confirmation rejected");
 		expect(out.lead).toEqual({
 			flow: "paid_group",
 			phone: "",
@@ -388,6 +403,9 @@ describe("устойчивость и отзыв согласия", () => {
 		expect(applyScenarioAction(start.state, "sc_sub_yes", t)).toBeNull();
 		const confirm = action(start, "sc_confirm");
 		expect(
+			await applyScenarioText(confirm.state, "Сколько стоит консультация", t),
+		).toBeNull();
+		expect(
 			await applyScenarioText(confirm.state, "А какая цена?", t),
 		).toBeNull();
 	});
@@ -437,4 +455,23 @@ describe("describeLead", () => {
 		expect(comment).toContain(t.btn_child);
 		expect(comment).toContain(t.btn_issue_ocd);
 	});
+});
+
+test("дата согласия из сессии используется только при недоступной CRM", () => {
+	const options = { consentAt: "2026-01-01T00:00:00Z" };
+	expect(startTargetFlow("consult", t, null, options).state.consentAt).toBe(
+		options.consentAt,
+	);
+	const refused = startTargetFlow(
+		"consult",
+		t,
+		{ consentGranted: false, consentAt: options.consentAt },
+		options,
+	);
+	expect(refused.state.step).toBe("consent");
+	expect(refused.state.consentAt).toBeUndefined();
+	expect(
+		startTargetFlow("consult", t, { consentGranted: true }, options).state
+			.consentAt,
+	).toBeUndefined();
 });

@@ -24,7 +24,7 @@ import {
 	looksLikeDiagnosticConsent,
 	resolveGuideCampaignStart,
 } from "./scenario/guide-campaign";
-import { resolveStartUtm } from "./scenario/marketing-campaign";
+import { resolveBotStart } from "./scenario/marketing-campaign";
 import {
 	getScenarioTexts,
 	resolveGuideFile,
@@ -59,12 +59,7 @@ import {
 } from "./utils/telegram-proxy";
 import { DB_TIMEOUT_MS, logSlowUpdate, withTimeout } from "./utils/timeout";
 import { upsertBotUserProfile } from "./utils/user-profile";
-import {
-	decodeStartParam,
-	extractYmClientId,
-	formatUtmLog,
-	matchesScenarioStartParam,
-} from "./utils/utm";
+import { decodeStartParam, extractYmClientId, formatUtmLog } from "./utils/utm";
 import { rememberYandexMetrikaVisitor } from "./utils/yandex-metrika";
 
 export const log = (msg: string) => {
@@ -254,7 +249,13 @@ function toTelegramInlineKeyboard(
 		if (index > 0) keyboard.row();
 		for (const button of row) {
 			if (button.url) keyboard.url(button.label, button.url);
-			else if (button.action) keyboard.text(button.label, button.action);
+			else if (button.action)
+				keyboard.text(
+					button.label,
+					button.confirmToken
+						? `sc_confirm:${button.confirmToken}`
+						: button.action,
+				);
 		}
 	});
 	return keyboard;
@@ -588,6 +589,7 @@ export function createBot({
 		if (!chatId) return;
 		ctx.session.scenario = out.state;
 		await dispatchScenarioOutput(out, {
+			redis,
 			messenger: "telegram",
 			chatId,
 			texts,
@@ -669,10 +671,7 @@ export function createBot({
 			delete ctx.session.operatorMode;
 		}
 
-		// Целевые метки из ТЗ — фиксированные ветки, а не рекламные кампании:
-		// consult/free_group/paid_group/guide/book (+ необязательный источник
-		// через `_`). Они важнее произвольных кодовых слов кампаний.
-		const target = matchesScenarioStartParam(startParam);
+		const { target, resolved, utm } = await resolveBotStart(startParam);
 		if (target) {
 			if (target.source) ctx.session.source = target.source;
 			log(
@@ -690,9 +689,6 @@ export function createBot({
 			return;
 		}
 
-		const resolved = startParam
-			? await resolveGuideCampaignStart(startParam)
-			: null;
 		if (resolved) {
 			const { campaign, source } = resolved;
 			log(
@@ -711,7 +707,7 @@ export function createBot({
 			return;
 		}
 
-		const utm = await resolveStartUtm(startParam);
+		if (!utm) return;
 		if (utm.campaign) {
 			ctx.session.campaign = utm.campaign;
 		}
@@ -733,7 +729,11 @@ export function createBot({
 	});
 
 	bot.on("callback_query:data", async (ctx) => {
-		const action = ctx.callbackQuery.data;
+		const payload = ctx.callbackQuery.data;
+		const confirmToken = payload.startsWith("sc_confirm:")
+			? payload.slice(11)
+			: undefined;
+		const action = confirmToken ? "sc_confirm" : payload;
 		const stageConsent = parseStageConsentPayload(action);
 		// «query is too old» (400) — кнопку нажали давно или апдейт пришёл ретраем;
 		// ответ на callback нужен лишь чтобы убрать «часики», сценарий от него не
@@ -850,7 +850,14 @@ export function createBot({
 				? await lookupKnownContact(ctx)
 				: null;
 			out = state
-				? applyScenarioAction(state, action, texts, guideCampaign, knownContact)
+				? applyScenarioAction(
+						state,
+						action,
+						texts,
+						guideCampaign,
+						knownContact,
+						confirmToken,
+					)
 				: null;
 			// Согласие из старого сообщения без активного сценария —
 			// начинаем запись заново с актуального вопроса о согласии. Если
@@ -954,18 +961,22 @@ export function createBot({
 				triageInBackground();
 				return;
 			}
-			const texts = await getScenarioTexts();
-			await sendTelegramScenarioMessage(ctx.api, ctx.chatId, {
-				text: texts.operator_handoff,
-			});
-			await logBotMessage({
-				messenger: "telegram",
-				userId: ctx.from?.id,
-				direction: "out",
-				source: "scenario",
-				text: texts.operator_handoff,
-			});
 			ctx.session.operatorMode = true;
+			try {
+				const texts = await getScenarioTexts();
+				await sendTelegramScenarioMessage(ctx.api, ctx.chatId, {
+					text: texts.operator_handoff,
+				});
+				await logBotMessage({
+					messenger: "telegram",
+					userId: ctx.from?.id,
+					direction: "out",
+					source: "scenario",
+					text: texts.operator_handoff,
+				});
+			} catch (error) {
+				console.error("[operator] уведомление не отправлено", error);
+			}
 		};
 
 		// Отзыв согласия на ПДн — раньше любых сценариев: останавливаем

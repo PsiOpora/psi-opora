@@ -1,6 +1,7 @@
 import {
 	createBotGuideCampaign,
 	deleteBotGuideCampaign,
+	getBotGuideCampaign,
 	listBotGuideCampaigns,
 	listGuideCampaignStats,
 	listGuideViewers,
@@ -17,6 +18,13 @@ import {
 /** Postgres: unique_violation — см. keyword UNIQUE в bot_guide_campaigns. */
 function isDuplicateKeywordError(err: unknown): boolean {
 	return (err as { code?: string } | null)?.code === "23505";
+}
+
+async function checkKeyword(keyword: string, id?: string) {
+	if (!/^(consult|guide|book|free_group|paid_group)(_|$)/i.test(keyword))
+		return;
+	if (id && (await getBotGuideCampaign(id))?.keyword === keyword) return;
+	throw new Error("Кодовое слово зарезервировано для сценария бота");
 }
 
 export const guideCampaignsRouter = router({
@@ -52,6 +60,7 @@ export const guideCampaignsRouter = router({
 		.input(createGuideCampaignSchema)
 		.handler(async ({ input }) => {
 			try {
+				await checkKeyword(input.keyword);
 				await createBotGuideCampaign({
 					id: crypto.randomUUID(),
 					keyword: input.keyword,
@@ -85,6 +94,7 @@ export const guideCampaignsRouter = router({
 		.handler(async ({ input }) => {
 			const { id, guideId, welcomeMessage, ...patch } = input;
 			try {
+				if (patch.keyword) await checkKeyword(patch.keyword, id);
 				await updateBotGuideCampaign(id, {
 					...patch,
 					...(guideId !== undefined ? { guideId: guideId || null } : {}),

@@ -186,13 +186,11 @@ describe("MAX-бот: кнопки сценария", () => {
 			});
 
 			if (legacy) {
-				// Сценарий из legacy-предзаказа удалён миграцией, поэтому свободный
-				// текст — это обращение к оператору по новым правилам.
-				expect(sent).toEqual([t.operator_handoff]);
+				// Без коннектора подтверждения передачи нет.
+				expect(sent).toEqual([]);
 				expect(sessions.get("100")).toEqual({
 					step: "name",
 					source: "VK",
-					operatorMode: true,
 				});
 			} else {
 				expect(sent).toEqual([t.name_question]);
