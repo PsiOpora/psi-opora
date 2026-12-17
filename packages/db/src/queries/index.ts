@@ -100,9 +100,7 @@ import {
 	getBotTextsRecord as _getBotTextsRecord,
 	saveBotTexts as _saveBotTexts,
 } from "./bot-texts";
-import {
-	resolveTelegramPersonalDialogUserId as _resolveTelegramPersonalDialogUserId,
-} from "./telegram-personal-dialog";
+import { resolveTelegramPersonalDialogUserId as _resolveTelegramPersonalDialogUserId } from "./telegram-personal-dialog";
 import {
 	blockBotUsersForGroup as _blockBotUsersForGroup,
 	deleteClientDataForGroup as _deleteClientDataForGroup,
@@ -129,6 +127,11 @@ import {
 	type ClientIdentityLink,
 	type MergeClientIdentitiesEntry,
 } from "./client-identity-links";
+import {
+	insertConsentEvent as _insertConsentEvent,
+	listPendingConsentEvents as _listPendingConsentEvents,
+	markConsentEventsExported as _markConsentEventsExported,
+} from "./consent-events";
 import {
 	dismissMergeSuggestion as _dismissMergeSuggestion,
 	listDismissedPartnerKeys as _listDismissedPartnerKeys,
@@ -198,7 +201,12 @@ export type {
 	NewBotMessage,
 } from "./bot-messages";
 export type { BotText } from "./bot-texts";
-export type { BotUser, BotUserBlockOperator, BotUserProfileEntry, NewBotUser } from "./bot-users";
+export type {
+	BotUser,
+	BotUserBlockOperator,
+	BotUserProfileEntry,
+	NewBotUser,
+} from "./bot-users";
 export * from "./broadcast";
 export type {
 	ClientIdentity,
@@ -207,6 +215,7 @@ export type {
 } from "./client-identity-links";
 export type { DismissMergeSuggestionEntry } from "./client-merge-dismissals";
 export type { ClientNote, NewClientNoteEntry } from "./client-notes";
+export type { ConsentEvent, NewConsentEvent } from "./consent-events";
 export * from "./deal-dictionaries";
 export * from "./deal-stage-history";
 export * from "./deals";
@@ -229,6 +238,23 @@ export * from "./telegram-personal";
 export * from "./unisender";
 export * from "./whatsapp-personal";
 export * from "./yandex-metrika";
+
+export async function insertConsentEvent(
+	entry: Parameters<typeof _insertConsentEvent>[1],
+): Promise<string> {
+	return _insertConsentEvent(db, entry);
+}
+
+export async function listPendingConsentEvents(limit?: number) {
+	return _listPendingConsentEvents(db, limit);
+}
+
+export async function markConsentEventsExported(
+	ids: string[],
+	exportedAt?: Date,
+): Promise<void> {
+	return _markConsentEventsExported(db, ids, exportedAt);
+}
 
 export async function getBotConnector(messenger: string) {
 	return _getBotConnector(db, messenger);
@@ -255,11 +281,7 @@ export async function resolveTelegramPersonalDialogUserId(
 	canonicalUserId: string,
 	connectorId: string,
 ): Promise<string> {
-	return _resolveTelegramPersonalDialogUserId(
-		db,
-		canonicalUserId,
-		connectorId,
-	);
+	return _resolveTelegramPersonalDialogUserId(db, canonicalUserId, connectorId);
 }
 
 export async function upsertBotConnector(

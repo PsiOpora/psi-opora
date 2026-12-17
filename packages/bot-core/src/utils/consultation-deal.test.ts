@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { dbQueryMocks } from "../../tests/db-queries-mock";
 
 const calls: string[] = [];
 
@@ -11,6 +12,7 @@ const listAdTouchesForClient = mock((_params: unknown) => {
 		: Promise.resolve([]);
 });
 mock.module("@psi-opora/db/queries", () => ({
+	...dbQueryMocks,
 	getBotUserProfile,
 	listAdTouchesForClient,
 	insertDealTouches: () => Promise.resolve(),

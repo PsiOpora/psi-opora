@@ -64,12 +64,14 @@ export async function runBotBackgroundTask(
 }
 
 export interface BotBackgroundQueue {
-	/** Пересылка сообщения клиента в Открытую линию — без ожидания. */
+	/** Пересылка сообщения клиента в Открытую линию — без ожидания. Возвращает
+	 * promise факта первой доставки: true только если Bitrix принял сообщение
+	 * без переноса на повтор (нужен для честного ответа «заявка передана»). */
 	mirrorToOpenLine(
 		chatKey: string,
 		kind: OpenLineDeliveryKind,
 		data: OpenLineMessageData,
-	): void;
+	): Promise<boolean>;
 	/** Обогащение CRM / триаж — без ожидания, после пересылки этого чата. */
 	analyze(task: Exclude<BotBackgroundTask, { type: "openline" }>): void;
 	/**
@@ -159,9 +161,14 @@ export function createBotBackgroundQueue(
 							: undefined),
 				},
 			};
+			let resolveDelivered!: (delivered: boolean) => void;
+			const delivered = new Promise<boolean>((resolve) => {
+				resolveDelivered = resolve;
+			});
 			chain(openLineTails, chatKey, async () => {
 				try {
 					await run(task);
+					resolveDelivered(true);
 				} catch (err) {
 					console.error(
 						`[bitrix] не удалось переслать сообщение ${chatKey} в Открытую линию: ${(err as Error).message}`,
@@ -171,8 +178,12 @@ export function createBotBackgroundQueue(
 							`[bitrix] сообщение ${chatKey} не попало в Открытую линию и не поставлено на повтор`,
 						);
 					}
+					// Сообщение ушло только на повтор — это ещё не подтверждённая
+					// передача оператору, поэтому не показываем клиенту «передал».
+					resolveDelivered(false);
 				}
 			});
+			return delivered;
 		},
 
 		analyze(task) {

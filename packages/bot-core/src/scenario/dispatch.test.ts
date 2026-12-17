@@ -1,10 +1,12 @@
 import { describe, expect, mock, test } from "bun:test";
+import { dbQueryMocks } from "../../tests/db-queries-mock";
 
 const calls: string[] = [];
 let tagShouldFail = false;
 
 // Без БД: тесты не должны ходить в Postgres.
 mock.module("@psi-opora/db/queries", () => ({
+	...dbQueryMocks,
 	insertBotMessage: () => Promise.resolve(null),
 	upsertBotFunnelEvent: () => Promise.resolve(),
 	getBotTextsRecord: () => Promise.resolve({}),
@@ -84,7 +86,10 @@ describe("dispatchScenarioOutput: отзыв согласия", () => {
 			t,
 		);
 		if (!first) throw new Error("ожидался output");
-		await dispatchScenarioOutput(first, deps(async () => {}));
+		await dispatchScenarioOutput(
+			first,
+			deps(async () => {}),
+		);
 		expect(first.state.consentFlagPending).toBe(true);
 
 		tagShouldFail = false;
@@ -97,7 +102,10 @@ describe("dispatchScenarioOutput: отзыв согласия", () => {
 			t,
 		);
 		if (!retryRevoke) throw new Error("ожидался повтор");
-		await dispatchScenarioOutput(retryRevoke, deps(async () => {}));
+		await dispatchScenarioOutput(
+			retryRevoke,
+			deps(async () => {}),
+		);
 		expect(calls).toEqual(["tag", "note"]);
 		expect(retryRevoke.state.consentFlagPending).toBeUndefined();
 	});

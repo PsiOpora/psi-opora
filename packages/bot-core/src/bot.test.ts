@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { dbQueryMocks } from "../tests/db-queries-mock";
 import { GrammyError, HttpError, InputFile, type StorageAdapter } from "grammy";
 import type { ConsultationSession } from "./types/context";
 import type {
@@ -22,6 +23,7 @@ const saveYandexMetrikaMessengerVisitor = mock(
 );
 const getBitrixCrmLink = mock((): Promise<null> => Promise.resolve(null));
 mock.module("@psi-opora/db/queries", () => ({
+	...dbQueryMocks,
 	insertBotMessage,
 	getBitrixCrmLink,
 	getBotTextsRecord: () => Promise.resolve({}),
@@ -186,6 +188,14 @@ function sentMessages(sent: SentCall[]): SentCall[] {
 	return sent.filter((call) => call.method === "sendMessage");
 }
 
+/** Новый вход без метки: сначала согласие на ПДн, затем главное меню. */
+async function openMenu(bot: {
+	handleUpdate: (update: unknown) => Promise<unknown>;
+}) {
+	await bot.handleUpdate(commandUpdate("/start"));
+	await bot.handleUpdate(callbackUpdate("consent_agree", 90));
+}
+
 test.each([true, false])(
 	"миграция сессии Telegram: bookPreorder=%s",
 	async (legacy) => {
@@ -207,13 +217,21 @@ test.each([true, false])(
 		await bot.handleUpdate(textUpdate("+7 999 123-45-67"));
 
 		if (legacy) {
-			expect(sentMessages(sent)).toEqual([]);
-			expect(stored).toEqual({ step: "name", source: "VK" });
+			// Сценарий из legacy-предзаказа удалён миграцией, поэтому свободный
+			// текст — это обращение к оператору по новым правилам.
+			expect(sentMessages(sent).map((call) => call.payload.text)).toEqual([
+				t.operator_handoff,
+			]);
+			expect(stored).toEqual({
+				step: "name",
+				source: "VK",
+				operatorMode: true,
+			});
 		} else {
 			expect(sentMessages(sent).map((call) => call.payload.text)).toEqual([
-				t.consult_email_question,
+				t.name_question,
 			]);
-			expect(stored.scenario?.step).toBe("email");
+			expect(stored.scenario?.step).toBe("name");
 		}
 	},
 );
@@ -233,16 +251,16 @@ describe("телеграм-бот: /start", () => {
 		);
 	});
 
-	test("отправляет приветствие с кнопками «Записаться» и «Получить гайд»", async () => {
+	test("новый вход без метки отправляет согласие на обработку ПДн", async () => {
 		const { bot, sent } = makeBot();
 		await bot.handleUpdate(commandUpdate("/start"));
 
 		const messages = sentMessages(sent);
-		expect(messages.map((m) => m.payload.text)).toEqual([t.welcome]);
+		expect(messages.map((m) => m.payload.text)).toEqual([t.consent_text]);
 		const keyboard = messages[0]?.payload.reply_markup?.inline_keyboard;
 		expect(
 			keyboard?.flat().map((b: { callback_data: string }) => b.callback_data),
-		).toEqual(["sc_consult", "sc_guide"]);
+		).toEqual(["consent_agree", "consent_decline"]);
 	});
 
 	test("отвечает, не дожидаясь сбора профиля (getChat завис)", async () => {
@@ -259,7 +277,9 @@ describe("телеграм-бот: /start", () => {
 		]);
 
 		expect(handled).toBe(true);
-		expect(sentMessages(sent).map((m) => m.payload.text)).toEqual([t.welcome]);
+		expect(sentMessages(sent).map((m) => m.payload.text)).toEqual([
+			t.consent_text,
+		]);
 	});
 
 	test("/start с utm-меткой тоже запускает сценарий", async () => {
@@ -270,42 +290,41 @@ describe("телеграм-бот: /start", () => {
 		expect(sentMessages(sent).length).toBe(1);
 	});
 
-	test("флоу гайда кнопками: гайд → согласие → категория → тема → email", async () => {
+	test("открытый гайд выдаётся сразу после выбора в меню, без анкеты", async () => {
 		const { bot, sent } = makeBot();
-		await bot.handleUpdate(commandUpdate("/start"));
+		await openMenu(bot);
 		await bot.handleUpdate(callbackUpdate("sc_guide", 2));
-		await bot.handleUpdate(callbackUpdate("consent_agree", 3));
-		await bot.handleUpdate(callbackUpdate("sc_child", 4));
-		await bot.handleUpdate(callbackUpdate("sc_eating", 5));
 
 		const texts = sentMessages(sent).map((m) => m.payload.text);
 		expect(texts).toEqual([
-			t.welcome,
 			t.consent_text,
-			t.category_question,
-			t.issue_question,
-			t.email_question,
+			t.welcome,
+			t.guide_text,
+			t.guide_followup,
+			t.subscribe_question,
 		]);
 	});
 
-	test("флоу консультации: согласие → имя → телефон → email → заявка", async () => {
+	test("флоу консультации: подтверждение → имя → телефон → email → заявка и рекламное согласие", async () => {
 		const { bot, sent } = makeBot();
-		await bot.handleUpdate(commandUpdate("/start"));
+		await openMenu(bot);
 		await bot.handleUpdate(callbackUpdate("sc_consult", 2));
-		await bot.handleUpdate(callbackUpdate("consent_agree", 3));
+		await bot.handleUpdate(callbackUpdate("sc_confirm", 3));
 		await bot.handleUpdate(textUpdate("Анна", 4));
 		await bot.handleUpdate(textUpdate("+7 999 123-45-67", 5));
 		await bot.handleUpdate(textUpdate("anna@example.com", 6));
 
 		const texts = sentMessages(sent).map((m) => m.payload.text);
-		expect(texts[0]).toBe(t.welcome);
-		expect(texts[1]).toBe(t.consent_text);
-		expect(texts[2]).toBe(t.name_question);
-		expect(texts[3]).toBe(t.consult_phone_question);
-		expect(texts[4]).toBe(t.consult_email_question);
-		expect(texts[5]).toContain("заявка принята");
+		expect(texts[0]).toBe(t.consent_text);
+		expect(texts[1]).toBe(t.welcome);
+		expect(texts[2]).toBe(t.consult_intro);
+		expect(texts[3]).toBe(t.name_question);
+		expect(texts[4]).toBe(t.consult_phone_question);
+		expect(texts[5]).toBe(t.consult_email_question);
+		expect(texts[6]).toBe(t.consult_success);
+		expect(texts[7]).toBe(t.book_fragment_after_application);
+		expect(texts[8]).toBe(t.subscribe_question);
 	});
-
 });
 
 describe("телеграм-бот: кнопки старого сценария", () => {
@@ -413,9 +432,9 @@ describe("телеграм-бот: кнопки старого сценария"
 describe("телеграм-бот: журнал сообщений (bot_messages)", () => {
 	test("логирует входящие и исходящие на каждом шаге флоу консультации", async () => {
 		const { bot } = makeBot();
-		await bot.handleUpdate(commandUpdate("/start"));
+		await openMenu(bot);
 		await bot.handleUpdate(callbackUpdate("sc_consult", 2));
-		await bot.handleUpdate(callbackUpdate("consent_agree", 3));
+		await bot.handleUpdate(callbackUpdate("sc_confirm", 3));
 		await bot.handleUpdate(textUpdate("Анна", 4));
 		await bot.handleUpdate(textUpdate("+7 999 123-45-67", 5));
 		await bot.handleUpdate(textUpdate("anna@example.com", 6));
@@ -440,32 +459,44 @@ describe("телеграм-бот: журнал сообщений (bot_messages
 			"out",
 			"in",
 			"out",
+			"in",
+			"out",
+			"out",
+			"out",
 		]);
 
 		const texts = calls.map((e) => e.text);
 		expect(texts[0]).toBe("/start");
-		expect(texts[1]).toBe(t.welcome);
-		expect(texts[2]).toBe(t.btn_consult);
-		expect(texts[3]).toBe(t.consent_text);
-		expect(texts[4]).toBe(t.btn_consent_agree);
-		expect(texts[5]).toBe(t.name_question);
-		expect(texts[6]).toBe("Анна");
-		expect(texts[7]).toBe(t.consult_phone_question);
-		expect(texts[8]).toBe("+7 999 123-45-67");
-		expect(texts[9]).toBe(t.consult_email_question);
-		expect(texts[10]).toBe("anna@example.com");
-		expect(texts[11]).toContain("заявка принята");
+		expect(texts[1]).toBe(t.consent_text);
+		expect(texts[2]).toBe(t.btn_consent_agree);
+		expect(texts[3]).toBe(t.welcome);
+		expect(texts[4]).toBe(t.btn_consult);
+		expect(texts[5]).toBe(t.consult_intro);
+		expect(texts[6]).toBe(t.btn_confirm_consult);
+		expect(texts[7]).toBe(t.name_question);
+		expect(texts[8]).toBe("Анна");
+		expect(texts[9]).toBe(t.consult_phone_question);
+		expect(texts[10]).toBe("+7 999 123-45-67");
+		expect(texts[11]).toBe(t.consult_email_question);
+		expect(texts[12]).toBe("anna@example.com");
+		expect(texts[13]).toBe(t.consult_success);
+		expect(texts[14]).toBe(t.book_fragment_after_application);
+		expect(texts[15]).toBe(t.subscribe_question);
 	});
 
 	test("кнопка запускает журнал с человекочитаемой подписью, а не с кодом action", async () => {
 		const { bot } = makeBot();
-		await bot.handleUpdate(commandUpdate("/start"));
+		await openMenu(bot);
 		await bot.handleUpdate(callbackUpdate("sc_guide", 2));
 
 		const inbound = insertBotMessage.mock.calls
 			.map(([entry]) => entry)
 			.filter((e) => e.direction === "in");
-		expect(inbound.map((e) => e.text)).toEqual(["/start", t.btn_guide]);
+		expect(inbound.map((e) => e.text)).toEqual([
+			"/start",
+			t.btn_consent_agree,
+			t.btn_guide,
+		]);
 	});
 });
 
@@ -563,9 +594,9 @@ describe("фоновая очередь бота", () => {
 			runTask: () => new Promise(() => {}),
 		});
 		const { bot, sent } = makeBot(undefined, background);
-		await bot.handleUpdate(commandUpdate("/start"));
+		await openMenu(bot);
 		await bot.handleUpdate(callbackUpdate("sc_consult", 2));
-		await bot.handleUpdate(callbackUpdate("consent_agree", 3));
+		await bot.handleUpdate(callbackUpdate("sc_confirm", 3));
 
 		const handled = await Promise.race([
 			bot.handleUpdate(textUpdate("Анна", 4)).then(() => true),

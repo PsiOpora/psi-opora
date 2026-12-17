@@ -2,7 +2,12 @@ import type { FunnelStep } from "../utils/funnel";
 
 export const SCENARIO_ACTIONS = [
 	"sc_consult",
+	"sc_free_group",
+	"sc_paid_group",
 	"sc_guide",
+	"sc_book",
+	"sc_confirm",
+	"sc_main_menu",
 	// consent_* совпадают с callback data старого бота — кнопки в старых
 	// сообщениях продолжают работать
 	"consent_agree",
@@ -26,6 +31,7 @@ export function isScenarioAction(value: string): value is ScenarioAction {
 export type ScenarioStep =
 	| "entry"
 	| "consent"
+	| "confirm"
 	| "name"
 	| "category"
 	| "issue"
@@ -34,22 +40,29 @@ export type ScenarioStep =
 	| "subscribe"
 	| "done";
 
-export type ScenarioFlow = "consult" | "guide";
+export type ScenarioFlow =
+	| "consult"
+	| "free_group"
+	| "paid_group"
+	| "guide"
+	| "book";
 export type ScenarioAudience = "child" | "self";
 export type ScenarioIssue = "eating" | "ocd" | "other";
 
 export interface ScenarioState {
 	step: ScenarioStep;
-	/** Выбор на старте: запись на консультацию или воронка гайда. */
+	/** Выбранная целевая ветка сценария. */
 	flow?: ScenarioFlow;
 	audience?: ScenarioAudience;
 	issue?: ScenarioIssue;
-	/** Имя, введённое в флоу консультации. */
+	/** Имя, введённое в анкете заявки. */
 	name?: string;
 	phone?: string;
 	email?: string;
 	emailAttempts?: number;
 	phoneAttempts?: number;
+	phoneSkipped?: boolean;
+	emailSkipped?: boolean;
 	/**
 	 * Вопрос уже повторяли в ответ на текст на кнопочном шаге.
 	 * Дальше молчим, чтобы не встревать в переписку с оператором.
@@ -85,7 +98,7 @@ export interface ScenarioState {
 	consentAt?: string;
 	/**
 	 * Вход по кодовому слову кампании (bot_guide_campaigns.id) — вместо
-	 * обычного выбора категории/темы сразу ведёт к выдаче гайда кампании
+	 * обычной открытой выдачи гайда ведёт кампанейскую цепочку с email
 	 * (см. startGuideCampaign в engine.ts).
 	 */
 	campaignId?: string;
@@ -93,9 +106,8 @@ export interface ScenarioState {
 
 /**
  * Данные клиента, уже найденные в CRM (Bitrix24) по мессенджеру до начала
- * сценария — см. proceedAfterConsent в engine.ts и resolveKnownContact в
- * utils/bitrix/known-contact.ts. Что уже известно, сценарий повторно не
- * спрашивает.
+ * сценария — см. resolveKnownContact в utils/bitrix/known-contact.ts. Что уже
+ * известно и нужно для выбранного действия, сценарий повторно не спрашивает.
  */
 export interface KnownContact {
 	name?: string;
@@ -110,7 +122,10 @@ export interface KnownContact {
 
 export interface ScenarioButton {
 	label: string;
-	action: ScenarioAction;
+	/** Callback action для кнопок сценария. У URL-кнопок действия нет. */
+	action?: ScenarioAction;
+	/** Внешняя ссылка — рендерится нативной URL-кнопкой мессенджера. */
+	url?: string;
 }
 
 export interface ScenarioMessage {
@@ -127,7 +142,7 @@ export interface ScenarioLead {
 	flow: ScenarioFlow;
 	phone: string;
 	email?: string;
-	/** Имя из анкеты (флоу consult); иначе адаптер берёт имя из профиля. */
+	/** Имя из анкеты заявки; иначе адаптер берёт имя из профиля. */
 	name?: string;
 	audience?: ScenarioAudience;
 	issue?: ScenarioIssue;
@@ -139,7 +154,7 @@ export interface ScenarioLead {
 
 /** Контакт, который нужно сохранить в CRM без создания сделки. */
 export interface ScenarioContact {
-	email: string;
+	email?: string;
 	/** Момент согласия на ПДн (ISO) — см. ScenarioState.consentAt. */
 	consentAt?: string;
 }
@@ -151,6 +166,14 @@ export interface ScenarioDropReason {
 	reason: string;
 }
 
+/** Юридически значимое действие пользователя по согласию — пишется в
+ * серверный журнал согласий (consent_events), а не только в переписку. */
+export interface ScenarioConsentEvent {
+	type: "pdn" | "ads";
+	action: "granted" | "declined" | "revoked";
+	at: string;
+}
+
 export interface ScenarioOutput {
 	state: ScenarioState;
 	messages: ScenarioMessage[];
@@ -158,10 +181,12 @@ export interface ScenarioOutput {
 	track: FunnelStep[];
 	/** Заявка для передачи менеджеру (сделка в Bitrix). */
 	lead?: ScenarioLead;
-	/** Контакт с подтверждённым email, но ещё без завершённой заявки. */
+	/** Контакт с подтверждёнными данными, но ещё без завершённой заявки. */
 	contact?: ScenarioContact;
-	/** Ответ на вопрос о рассылке — уходит комментарием в сделку. */
+	/** Ответ на вопрос о рекламной рассылке — уходит в CRM и в журнал согласий. */
 	subscribeChoice?: "yes" | "no";
+	/** События согласий, которые надо записать в серверный журнал. */
+	consentEvents?: ScenarioConsentEvent[];
 	/** Пользователь явно отказался продолжать на этом шаге (не молчание) —
 	 * см. дашборд "Причины отвала". */
 	dropReason?: ScenarioDropReason;

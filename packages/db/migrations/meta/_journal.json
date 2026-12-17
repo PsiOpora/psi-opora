@@ -518,6 +518,13 @@
       "when": 1796716548356,
       "tag": "0073_lame_arclight",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1797533835992,
+      "tag": "0074_consent-events",
+      "breakpoints": true
     }
   ]
 }

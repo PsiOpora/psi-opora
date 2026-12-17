@@ -17,6 +17,10 @@
     "./funnel-steps": {
       "types": "./dist/utils/funnel-steps.d.mts",
       "default": "./dist/utils/funnel-steps.mjs"
+    },
+    "./test-mocks": {
+      "types": "./dist/test-utils/db-queries-mock.d.mts",
+      "default": "./dist/test-utils/db-queries-mock.mjs"
     }
   },
   "files": [

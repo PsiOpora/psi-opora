@@ -140,6 +140,17 @@ export const env = createEnv({
 		// Cron
 		CRON_SECRET: z.string().optional(),
 
+		// FTP-выгрузка серверного журнала согласий (packages/jobs/
+		// consent-log-export.ts). Пароль только в секретах окружения — в коде
+		// и в репозитории его быть не должно. Directory зависит от того, как
+		// настроен FTP-аккаунт: если логин уже открывает целевую папку — "/".
+		CONSENT_LOG_FTP_HOST: z.string().optional(),
+		CONSENT_LOG_FTP_USER: z.string().optional(),
+		CONSENT_LOG_FTP_PASSWORD: z.string().optional(),
+		CONSENT_LOG_FTP_PORT: z.coerce.number().int().positive().default(21),
+		CONSENT_LOG_FTP_DIRECTORY: z.string().default("/"),
+		CONSENT_LOG_FTP_SECURE: z.string().optional(),
+
 		// Hatchet (фоновые задания и cron-задачи)
 		HATCHET_CLIENT_TOKEN: z.string().optional(),
 		HATCHET_CLIENT_HOST_PORT: z.string().optional(),
@@ -235,6 +246,12 @@ export const env = createEnv({
 		WA_PERSONAL_CONNECTOR_ID: process.env.WA_PERSONAL_CONNECTOR_ID,
 		ADMIN_EMAILS: process.env.ADMIN_EMAILS,
 		CRON_SECRET: process.env.CRON_SECRET,
+		CONSENT_LOG_FTP_HOST: process.env.CONSENT_LOG_FTP_HOST,
+		CONSENT_LOG_FTP_USER: process.env.CONSENT_LOG_FTP_USER,
+		CONSENT_LOG_FTP_PASSWORD: process.env.CONSENT_LOG_FTP_PASSWORD,
+		CONSENT_LOG_FTP_PORT: process.env.CONSENT_LOG_FTP_PORT,
+		CONSENT_LOG_FTP_DIRECTORY: process.env.CONSENT_LOG_FTP_DIRECTORY,
+		CONSENT_LOG_FTP_SECURE: process.env.CONSENT_LOG_FTP_SECURE,
 		HATCHET_CLIENT_TOKEN: process.env.HATCHET_CLIENT_TOKEN,
 		HATCHET_CLIENT_HOST_PORT: process.env.HATCHET_CLIENT_HOST_PORT,
 		HATCHET_CLIENT_API_URL: process.env.HATCHET_CLIENT_API_URL,

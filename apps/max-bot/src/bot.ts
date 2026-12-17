@@ -23,7 +23,7 @@ import {
 	logSlowUpdate,
 	looksLikeConsentRevocation,
 	looksLikeDiagnosticConsent,
-	matchesConsultStartParam,
+	matchesScenarioStartParam,
 	needsKnownContact,
 	parseStageConsentPayload,
 	releaseCallbackClick,
@@ -43,6 +43,7 @@ import {
 	startConsultation,
 	startGuideCampaign,
 	startScenario,
+	startTargetFlow,
 	toInlineKeyboard as toStageConsentInlineKeyboard,
 	upsertBotUserProfile,
 	withSessionMigration,
@@ -266,15 +267,24 @@ function sessionMiddleware(
 	};
 }
 
+type MaxInlineButton =
+	| ReturnType<typeof Keyboard.button.callback>
+	| ReturnType<typeof Keyboard.button.link>;
+
 function toMaxKeyboard(message: ScenarioMessage) {
 	if (!message.buttons?.length) return undefined;
-	return Keyboard.inlineKeyboard(
-		message.buttons.map((row) =>
-			row.map((button) =>
-				Keyboard.button.callback(button.label, button.action),
-			),
-		),
-	);
+	const rows: MaxInlineButton[][] = message.buttons.map((row) => {
+		const buttons: MaxInlineButton[] = [];
+		for (const button of row) {
+			if (button.url) {
+				buttons.push(Keyboard.button.link(button.label, button.url));
+			} else if (button.action) {
+				buttons.push(Keyboard.button.callback(button.label, button.action));
+			}
+		}
+		return buttons;
+	});
+	return Keyboard.inlineKeyboard(rows);
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -524,7 +534,14 @@ export function createMaxBot({
 			ymClientId: ctx.session.ymClientId,
 			yclid: ctx.session.yclid,
 			guideCampaign,
-			waitForOpenLine: () => waitForOpenLine(ctx) ?? Promise.resolve(),
+			waitForOpenLine: () =>
+				withTimeout(
+					waitForOpenLine(ctx) ?? Promise.resolve(),
+					1_500,
+					"ожидание пересылки в Открытую линию",
+				).catch((err) => {
+					log(`[WARN] ожидание Открытой линии: ${describeError(err)}`);
+				}),
 		});
 	};
 
@@ -606,19 +623,35 @@ export function createMaxBot({
 			new Date(ctx.update.timestamp),
 		);
 
-		// Кнопка «Записаться» мини-приложения (apps/max-bot/src/webapp) или
-		// такая же ссылка с сайта — сразу в анкету записи, минуя выбор на старте.
-		const consult = matchesConsultStartParam(startParam);
-		if (consult) {
-			if (consult.source) ctx.session.source = consult.source;
+		// Повторный целевой переход во время ручного диалога не должен
+		// перебивать оператора автоматической веткой. /start без метки считаем
+		// явным возвратом в меню и разрешаем.
+		if (ctx.session.operatorMode && startParam) {
 			log(
-				`[START] user=${ctx.user?.user_id} chat=${ctx.chatId} consult${consult.source ? ` source=${consult.source}` : ""} messenger=max`,
+				`[START] пропущен целевой вход в режиме оператора user=${ctx.user?.user_id} param=${startParam} messenger=max`,
+			);
+			return;
+		}
+		if (ctx.session.operatorMode && !startParam) {
+			delete ctx.session.operatorMode;
+		}
+
+		// Целевые метки из ТЗ: consult/free_group/paid_group/guide/book (+
+		// источник через `_`). Кнопка «Записаться» мини-приложения использует
+		// тот же consult и поэтому попадает сюда же.
+		const target = matchesScenarioStartParam(startParam);
+		if (target) {
+			if (target.source) ctx.session.source = target.source;
+			log(
+				`[START] user=${ctx.user?.user_id} chat=${ctx.chatId} target=${target.flow}${target.source ? ` source=${target.source}` : ""} messenger=max`,
 			);
 			collectProfileInBackground(ctx);
 			const texts = await getScenarioTexts();
 			await dispatch(
 				ctx,
-				startConsultation(texts, await lookupKnownContact(ctx)),
+				startTargetFlow(target.flow, texts, await lookupKnownContact(ctx), {
+					deeplink: true,
+				}),
 				texts,
 			);
 			return;
@@ -655,7 +688,11 @@ export function createMaxBot({
 		collectProfileInBackground(ctx);
 
 		const texts = await getScenarioTexts();
-		await dispatch(ctx, startScenario(texts), texts);
+		await dispatch(
+			ctx,
+			startScenario(texts, await lookupKnownContact(ctx)),
+			texts,
+		);
 	}
 
 	bot.on("bot_started", (ctx) =>
@@ -841,6 +878,8 @@ export function createMaxBot({
 			}
 			// null — кнопка от прошлого шага (устаревшее сообщение), игнорируем
 			if (!out) return;
+			// Осмысленное нажатие кнопки — явный возврат клиента к автоматическому сценарию.
+			delete appCtx.session.operatorMode;
 
 			log(
 				`[SCENARIO] user=${appCtx.user?.user_id} action=${action} messenger=max`,
@@ -958,10 +997,11 @@ export function createMaxBot({
 		// ответа назад нужен именно он. Пересылка, обогащение CRM и триаж идут в
 		// фоне (createBotBackgroundQueue): ответ клиенту их не ждёт.
 		const chatKey = userId ? chatKeyOf(userId) : undefined;
+		let openLineDelivery: Promise<boolean> | undefined;
 		if (userId && chatKey) {
 			const mid = appCtx.message?.body.mid;
 			const timestamp = appCtx.message?.timestamp;
-			background.mirrorToOpenLine(chatKey, "send", {
+			openLineDelivery = background.mirrorToOpenLine(chatKey, "send", {
 				messenger: "max",
 				userId,
 				chatId: userId,
@@ -1007,6 +1047,34 @@ export function createMaxBot({
 			});
 		};
 
+		// Свободное сообщение вне ожидаемого поля — обращение к человеку.
+		// Фразу о передаче отправляем только после подтверждённой доставки
+		// в Открытую линию, а не после простой постановки в фоновую очередь.
+		const handoffToOperator = async () => {
+			if (!userId || appCtx.session.operatorMode) return;
+			const delivered = openLineDelivery
+				? await withTimeout(
+						openLineDelivery,
+						16_000,
+						"передача сообщения оператору",
+					).catch(() => false)
+				: false;
+			if (!delivered) {
+				triageInBackground();
+				return;
+			}
+			const texts = await getScenarioTexts();
+			await replyWithFallback(appCtx, texts.operator_handoff);
+			await logBotMessage({
+				messenger: "max",
+				userId,
+				direction: "out",
+				source: "scenario",
+				text: texts.operator_handoff,
+			});
+			appCtx.session.operatorMode = true;
+		};
+
 		// Отзыв согласия на ПДн — раньше любых сценариев,
 		// см. такую же ветку в packages/bot-core/src/bot.ts.
 		if (looksLikeConsentRevocation(text)) {
@@ -1020,6 +1088,9 @@ export function createMaxBot({
 			else triageInBackground();
 			return;
 		}
+
+		// Пока оператор ведёт диалог, автоматический сценарий молчит.
+		if (appCtx.session.operatorMode) return;
 
 		const state = appCtx.session.scenario;
 		if (!state) {
@@ -1065,7 +1136,7 @@ export function createMaxBot({
 				}
 			}
 
-			triageInBackground();
+			await handoffToOperator();
 			return;
 		}
 
@@ -1075,11 +1146,9 @@ export function createMaxBot({
 			: null;
 		const out = await applyScenarioText(state, text, texts, guideCampaign);
 		if (!out) {
-			// Сообщение не подошло ни под один ожидаемый на этом шаге ввод (клиент
-			// пишет что-то своё, а не то, что просит сценарий) — бот здесь не
-			// пытается сам помочь/ответить, только тихо решает, стоит ли передать
-			// его оператору с пометкой (см. triageOffScriptMessage).
-			triageInBackground();
+			// Сообщение не подошло под ожидаемый ввод — передаём диалог оператору
+			// и останавливаем автоматические цепочки до явного действия клиента.
+			await handoffToOperator();
 			return;
 		}
 

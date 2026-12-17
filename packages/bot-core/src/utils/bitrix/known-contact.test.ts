@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { dbQueryMocks } from "../../../tests/db-queries-mock";
 
 interface CrmLink {
 	contactId: string;
@@ -7,7 +8,10 @@ interface CrmLink {
 
 let crmLink: CrmLink | null = null;
 const getBitrixCrmLink = mock(() => Promise.resolve(crmLink));
-mock.module("@psi-opora/db/queries", () => ({ getBitrixCrmLink }));
+mock.module("@psi-opora/db/queries", () => ({
+	...dbQueryMocks,
+	getBitrixCrmLink,
+}));
 
 let contact: Record<string, unknown> | null = null;
 const bitrixPost = mock((method: string) => {

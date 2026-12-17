@@ -66,7 +66,7 @@ export async function submitBitrixContact(
 	try {
 		const contactId = await createBitrixContact({
 			...params,
-			name: params.name?.trim() || "Клиент из бота",
+			name: params.name?.trim() || "Клиент",
 			consentGranted: params.consentGranted ?? true,
 		});
 		return contactId || null;

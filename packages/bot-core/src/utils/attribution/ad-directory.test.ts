@@ -1,5 +1,9 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { fetchYandexEntityNames } from "./ad-directory";
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { dbQueryMocks } from "../../../tests/db-queries-mock";
+
+mock.module("@psi-opora/db/queries", () => ({ ...dbQueryMocks }));
+
+const { fetchYandexEntityNames } = await import("./ad-directory");
 
 const creds = {
 	yandexClientId: "id",

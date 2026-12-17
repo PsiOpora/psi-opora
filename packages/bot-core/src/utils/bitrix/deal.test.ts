@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { dbQueryMocks } from "../../../tests/db-queries-mock";
 import type { DealAttribution } from "../attribution/build";
 import type { DealData } from "./types";
 
@@ -7,6 +8,7 @@ let metrikaSettings: {
 	bitrixAdDealFields?: Record<string, string>;
 } | null = null;
 mock.module("@psi-opora/db/queries", () => ({
+	...dbQueryMocks,
 	getYandexMetrikaSettings: () => Promise.resolve(metrikaSettings),
 }));
 

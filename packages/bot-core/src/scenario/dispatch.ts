@@ -1,15 +1,27 @@
 import {
+	getBitrixCrmLink,
+	getDealStageNames,
+	insertConsentEvent,
 	markBotMessageGuideEmailSent,
 	upsertBotGuideDelivery,
 } from "@psi-opora/db/queries";
-import { appendDealComment, createBitrixTask } from "../utils/bitrix";
+import {
+	appendDealComment,
+	createBitrixTask,
+	markContactAdsConsent,
+} from "../utils/bitrix";
 import {
 	submitBitrixContact,
 	submitConsultationDeal,
 } from "../utils/consultation-deal";
+import { bitrixPost } from "../utils/bitrix/client";
 import { flagConsentRevocation } from "../utils/consent-revocation";
 import { sendGuideEmail } from "../utils/email";
 import { trackFunnelStep } from "../utils/funnel";
+import {
+	CONSENT_ADS_DECLINED_FIELD,
+	CONSENT_ADS_FIELD,
+} from "../utils/stage-consent";
 import { logBotMessage } from "../utils/message-log";
 import {
 	describeLead,
@@ -106,6 +118,105 @@ async function escalateMissingGuideEmail(
 	});
 }
 
+function hashTextVersion(value: string): string {
+	// Маленький стабильный hash редакции текста — не криптография, а версия
+	// формулировки, чтобы в журнале было видно, с чем именно согласился клиент.
+	let hash = 5381;
+	for (let i = 0; i < value.length; i++) {
+		hash = (hash * 33) ^ value.charCodeAt(i);
+	}
+	return (hash >>> 0).toString(36);
+}
+
+function consentPurpose(type: "pdn" | "ads"): string {
+	return type === "pdn"
+		? "обработка заявки и связь с клиентом"
+		: "получение рекламных сообщений";
+}
+
+function consentConfirmAction(event: {
+	type: "pdn" | "ads";
+	action: "granted" | "declined" | "revoked";
+}): string {
+	if (event.type === "pdn" && event.action === "granted")
+		return "consent_agree";
+	if (event.type === "pdn" && event.action === "declined") {
+		return "consent_decline";
+	}
+	if (event.type === "pdn") return "text_revocation";
+	return event.action === "granted" ? "sc_sub_yes" : "sc_sub_no";
+}
+
+/** Append-only журнал согласий пишем независимо от CRM: даже сбой Bitrix не
+ * должен стирать доказательство действия клиента. Ошибка одной записи не
+ * останавливает сценарий — она видна в логах пода. */
+async function recordConsentEvents(
+	out: ScenarioOutput,
+	deps: ScenarioDispatchDeps,
+): Promise<void> {
+	if (!out.consentEvents?.length || deps.userId === undefined) return;
+	for (const event of out.consentEvents) {
+		try {
+			const text =
+				event.type === "pdn"
+					? deps.texts.consent_text
+					: deps.texts.subscribe_question;
+			const consentedAt = new Date(event.at);
+			await insertConsentEvent({
+				consentType: event.type,
+				action: event.action,
+				consentedAt: Number.isNaN(consentedAt.getTime())
+					? new Date()
+					: consentedAt,
+				messenger: deps.messenger,
+				userId: String(deps.userId),
+				flow: out.state.flow,
+				source: deps.source,
+				campaign: deps.campaign,
+				purpose: consentPurpose(event.type),
+				textVersion: `${event.type}_v1_${hashTextVersion(text)}`,
+				confirmAction: consentConfirmAction(event),
+			});
+		} catch (err) {
+			console.error(
+				`[consent-log] не удалось записать событие ${event.type}/${event.action}: ${(err as Error).message}`,
+			);
+		}
+	}
+}
+
+function normalizeStageName(value: string): string {
+	return value.trim().toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ");
+}
+
+/** Стадия «Бесплатная группа» ищется в синхронизированном справочнике Bitrix
+ * по названию, потому что UC_* ID — свойство конкретного портала, а не кода. */
+async function resolveFreeGroupStageId(): Promise<string | undefined> {
+	try {
+		const stages = await getDealStageNames();
+		const wanted = normalizeStageName("Бесплатная группа");
+		const entries = [...stages.entries()];
+		const exact = entries.find(
+			([, stage]) => normalizeStageName(stage.name) === wanted,
+		);
+		if (exact) return exact[0];
+		const partial = entries.find(([, stage]) =>
+			normalizeStageName(stage.name).includes(wanted),
+		);
+		if (!partial) {
+			console.warn(
+				"[bitrix] стадия «Бесплатная группа» не найдена в справочнике",
+			);
+		}
+		return partial?.[0];
+	} catch (err) {
+		console.error(
+			`[bitrix] не удалось найти стадию «Бесплатная группа»: ${(err as Error).message}`,
+		);
+		return undefined;
+	}
+}
+
 async function handleConsentRevocation(
 	out: ScenarioOutput,
 	deps: ScenarioDispatchDeps,
@@ -143,6 +254,7 @@ export async function dispatchScenarioOutput(
 	// доставки (клиент заблокировал бота, сеть) не должен оставить обращение
 	// без оператора.
 	if (out.consentRevoked) await handleConsentRevocation(out, deps);
+	await recordConsentEvents(out, deps);
 
 	for (const message of out.messages) {
 		const guide = message.guide
@@ -210,7 +322,9 @@ export async function dispatchScenarioOutput(
 			source: deps.source,
 			campaign: deps.campaign,
 			userId: deps.userId,
-			flow: out.state.flow,
+			// start — ещё не выбор ветки; даже при целевом deep-link храним его
+			// без flow, чтобы первый шаг воронки оставался общим.
+			flow: step === "start" ? undefined : out.state.flow,
 		});
 	}
 
@@ -225,6 +339,8 @@ export async function dispatchScenarioOutput(
 		});
 	}
 
+	let crmContactId: number | null = null;
+
 	if (out.lead) {
 		// Имя из анкеты (флоу консультации) точнее имени из профиля мессенджера
 		const name =
@@ -233,6 +349,10 @@ export async function dispatchScenarioOutput(
 			`[SCENARIO] заявка flow=${out.lead.flow} name=${name} phone=${out.lead.phone}${out.lead.email ? ` email=${out.lead.email}` : ""}${out.lead.audience ? ` audience=${out.lead.audience}` : ""}${out.lead.issue ? ` issue=${out.lead.issue}` : ""} user=${deps.userId} messenger=${deps.messenger}`,
 		);
 		await deps.waitForOpenLine?.();
+		const freeGroupStageId =
+			out.lead.flow === "free_group"
+				? await resolveFreeGroupStageId()
+				: undefined;
 		const dealId = await submitConsultationDeal({
 			name,
 			phone: out.lead.phone,
@@ -249,7 +369,15 @@ export async function dispatchScenarioOutput(
 			audience: out.lead.audience,
 			issue: out.lead.issue,
 			consentAt: out.lead.consentAt,
+			...(freeGroupStageId ? { stageId: freeGroupStageId } : {}),
 		});
+		if (dealId && deps.userId !== undefined) {
+			const link = await getBitrixCrmLink(
+				deps.messenger,
+				String(deps.userId),
+			).catch(() => null);
+			crmContactId = link?.contactId ? Number(link.contactId) : null;
+		}
 		// Мутируем state по ссылке: адаптер уже положил его в сессию,
 		// и сессия сохранится после завершения обработчика
 		if (dealId) out.state.dealId = dealId;
@@ -310,7 +438,10 @@ export async function dispatchScenarioOutput(
 	if (out.contact) {
 		await deps.waitForOpenLine?.();
 		const contactId = await submitBitrixContact({
-			name: deps.userName,
+			// Согласие без заявки создаёт первичную карточку именно как «Клиент»;
+			// реальное имя позже допишет ветка заявки. legacy-контакт с email —
+			// по-прежнему с именем профиля.
+			name: out.contact.email ? deps.userName : "Клиент",
 			email: out.contact.email,
 			messenger: deps.messenger,
 			telegramUserId: deps.userId,
@@ -321,6 +452,7 @@ export async function dispatchScenarioOutput(
 			consentGranted: true,
 			consentAt: out.contact.consentAt,
 		});
+		crmContactId = contactId ?? crmContactId;
 		if (contactId) {
 			console.log(
 				`[SCENARIO] контакт создан id=${contactId} email=${out.contact.email} user=${deps.userId} messenger=${deps.messenger}`,
@@ -328,11 +460,82 @@ export async function dispatchScenarioOutput(
 		}
 	}
 
-	if (out.subscribeChoice && out.state.dealId) {
-		await appendDealComment(
-			deps.messenger,
-			out.state.dealId,
-			`Согласие на рассылку: ${out.subscribeChoice === "yes" ? "да" : "нет"}`,
-		);
+	if (out.subscribeChoice) {
+		if (out.state.dealId) {
+			await appendDealComment(
+				deps.messenger,
+				out.state.dealId,
+				`Согласие на рассылку: ${out.subscribeChoice === "yes" ? "да" : "нет"}`,
+			);
+			// Дату ответа пишем и в поля сделки старого stage-consent триггера:
+			// так он не спросит рекламное согласие повторно, когда заявка дойдёт
+			// до стадии консультации (см. packages/jobs/src/stage-consent.ts).
+			try {
+				const adsEvent = out.consentEvents?.find(
+					(event) => event.type === "ads",
+				);
+				await bitrixPost(
+					"crm.deal.update",
+					{
+						id: out.state.dealId,
+						fields: {
+							[out.subscribeChoice === "yes"
+								? CONSENT_ADS_FIELD
+								: CONSENT_ADS_DECLINED_FIELD]:
+								adsEvent?.at ?? new Date().toISOString(),
+						},
+					},
+					deps.messenger,
+				);
+			} catch (err) {
+				console.error(
+					`[bitrix] не удалось записать дату рекламного согласия в сделку: ${(err as Error).message}`,
+				);
+			}
+		}
+
+		// Отдельное рекламное согласие — не комментарий к сделке, а отметка в
+		// карточке контакта. Открытые материалы сделки не создают, поэтому при
+		// отсутствии связки сначала обеспечиваем контакт без установки согласия
+		// на ПДн (consentGranted:false — это разные юридические действия).
+		if (deps.userId !== undefined) {
+			try {
+				if (!crmContactId) {
+					const link = await getBitrixCrmLink(
+						deps.messenger,
+						String(deps.userId),
+					).catch(() => null);
+					crmContactId = link?.contactId ? Number(link.contactId) : null;
+				}
+				if (!crmContactId) {
+					await deps.waitForOpenLine?.();
+					crmContactId = await submitBitrixContact({
+						name: "Клиент",
+						messenger: deps.messenger,
+						telegramUserId: deps.userId,
+						chatId: deps.chatId,
+						source: deps.source,
+						campaign: deps.campaign,
+						ymClientId: deps.ymClientId,
+						consentGranted: false,
+					});
+				}
+				if (crmContactId) {
+					const adsEvent = out.consentEvents?.find(
+						(event) => event.type === "ads",
+					);
+					await markContactAdsConsent(
+						deps.messenger,
+						crmContactId,
+						out.subscribeChoice === "yes",
+						adsEvent?.at ?? new Date().toISOString(),
+					);
+				}
+			} catch (err) {
+				console.error(
+					`[bitrix] не удалось отметить рекламное согласие: ${(err as Error).message}`,
+				);
+			}
+		}
 	}
 }

@@ -1,6 +1,8 @@
 import type { BitrixApi } from "@psi-opora/bitrix-client";
 import type { RedisClient } from "@psi-opora/bot-core";
 import {
+	CONSENT_ADS_DECLINED_FIELD,
+	CONSENT_ADS_FIELD,
 	getScenarioTexts,
 	removePendingStageDeal,
 	type ScenarioTexts,
@@ -93,6 +95,13 @@ export async function handleStageConsentTrigger(
 	}
 	if (String(deal.STAGE_ID ?? "") !== STAGE_ID) {
 		return { action: "skip", reason: "stage_mismatch" };
+	}
+	// Новый сценарий бота спрашивает отдельное рекламное согласие сразу в
+	// конце ветки и пишет дату ответа в сделку (scenario/dispatch.ts). Такую
+	// заявку старым объединённым сообщением про оферту+рекламу не донагаем:
+	// иначе клиент получает второй вопрос о том же согласии.
+	if (deal[CONSENT_ADS_FIELD] || deal[CONSENT_ADS_DECLINED_FIELD]) {
+		return { action: "skip", reason: "ads_consent_already_recorded" };
 	}
 
 	const contactId = Number(deal.CONTACT_ID ?? 0);

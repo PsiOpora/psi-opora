@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ScenarioFlow } from "../scenario/types";
 import { SITE_CODES } from "./site-codes";
 
 export interface UtmParams {
@@ -175,15 +176,50 @@ export const CONSULT_START_KEYWORD = "CONSULT";
  * букв/цифр/`_`/`-`, как реально приходит в start-параметре мессенджера. */
 const startParamSchema = z.string().regex(START_PARAM_RE);
 
-export function matchesConsultStartParam(
+const TARGET_START_FLOWS: Record<string, ScenarioFlow> = {
+	consult: "consult",
+	free_group: "free_group",
+	paid_group: "paid_group",
+	guide: "guide",
+	book: "book",
+};
+
+/**
+ * Целевая метка deep-link из ТЗ: consult/free_group/paid_group/guide/book.
+ * Источник допускается суффиксом через `_` (например `free_group_vk`), как
+ * у кампаний гайда. Сравнение регистронезависимое: исторический CONSULT
+ * писали заглавными.
+ */
+export function matchesScenarioStartParam(
 	startParam: string | undefined,
-): { source?: string } | null {
+): { flow: ScenarioFlow; source?: string } | null {
 	if (!startParam) return null;
 	const parsed = startParamSchema.safeParse(startParam);
 	if (!parsed.success) return null;
-	const { keyword, source } = splitStartParam(parsed.data);
-	if (keyword.toUpperCase() !== CONSULT_START_KEYWORD) return null;
-	return source ? { source } : {};
+	const value = parsed.data;
+	const lower = value.toLowerCase();
+	// Сначала длинные ключи: free_group не должно разбираться как free + source.
+	for (const keyword of Object.keys(TARGET_START_FLOWS).sort(
+		(a, b) => b.length - a.length,
+	)) {
+		if (lower === keyword) {
+			return { flow: TARGET_START_FLOWS[keyword] };
+		}
+		if (lower.startsWith(`${keyword}_`)) {
+			const source = value.slice(keyword.length + 1);
+			if (source) {
+				return { flow: TARGET_START_FLOWS[keyword], source };
+			}
+		}
+	}
+	return null;
+}
+
+export function matchesConsultStartParam(
+	startParam: string | undefined,
+): { source?: string } | null {
+	const match = matchesScenarioStartParam(startParam);
+	return match?.flow === "consult" ? { source: match.source } : null;
 }
 
 export function formatUtmLog(params: UtmParams): string {

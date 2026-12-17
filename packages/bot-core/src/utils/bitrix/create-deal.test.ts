@@ -7,11 +7,13 @@ import {
 	spyOn,
 	test,
 } from "bun:test";
+import { dbQueryMocks } from "../../../tests/db-queries-mock";
 import type { OpenLineDialog } from "./openline";
 
 const upsertBitrixCrmLink = mock(() => Promise.resolve());
 const getBitrixCrmLink = mock(() => Promise.resolve(null));
 mock.module("@psi-opora/db/queries", () => ({
+	...dbQueryMocks,
 	getBitrixCrmLink,
 	upsertBitrixCrmLink,
 }));
@@ -76,7 +78,8 @@ describe("createBitrixContact / createBitrixDeal: подтверждение т�
 							result: body.type === "EMAIL" ? { CONTACT: [501] } : {},
 						});
 					}
-					if (method === "crm.contact.list") return Response.json({ result: [] });
+					if (method === "crm.contact.list")
+						return Response.json({ result: [] });
 					if (method === "crm.deal.add") return Response.json({ result: 77 });
 					throw new Error(`Неожиданный запрос: ${method}`);
 				},

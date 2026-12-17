@@ -1,5 +1,9 @@
 export { createBitrixContact, createBitrixDeal } from "./create-deal";
 export {
+	findContactFieldByLabels,
+	markContactAdsConsent,
+} from "./consent-fields";
+export {
 	type KnownBitrixContact,
 	resolveKnownContact,
 } from "./known-contact";

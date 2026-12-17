@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { dbQueryMocks } from "../../tests/db-queries-mock";
 
 // Мокаем слой БД до импорта message-log.ts, чтобы logBotMessage никогда
 // не пытался открыть настоящее сетевое соединение — только так можно
 // проверить, что он передаёт в insertBotMessage корректные аргументы.
 const insertBotMessage = mock(() => Promise.resolve());
 mock.module("@psi-opora/db/queries", () => ({
+	...dbQueryMocks,
 	insertBotMessage,
 	getBitrixCrmLink: () => Promise.resolve(null),
 	getBotTextsRecord: () => Promise.resolve({}),

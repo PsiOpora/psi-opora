@@ -3,7 +3,7 @@ import type { ScenarioState } from "../scenario/engine";
 
 export interface ConsultationSession {
 	step: "name" | "phone" | "email" | "done";
-	/** Состояние сценария (категория → тема → email → телефон → рассылка). */
+	/** Состояние сценария целевых веток бота. */
 	scenario?: ScenarioState;
 	consentGiven?: boolean;
 	name?: string;
@@ -20,6 +20,9 @@ export interface ConsultationSession {
 	/** Запасной идентификатор — id клика по объявлению Директа (см.
 	 * extractYmClientId), на случай если ClientID не захватился. */
 	yclid?: string;
+	/** Диалог передан оператору: автоматические сценарии молчат до явного
+	 * действия клиента (кнопка ветки/«Главное меню»). */
+	operatorMode?: boolean;
 }
 
 export type AppContext = Context & SessionFlavor<ConsultationSession>;
