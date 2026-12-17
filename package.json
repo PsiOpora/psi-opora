@@ -16,6 +16,7 @@
     "lint:fix": "biome lint --write . --skip-parse-errors",
     "dev:tg": "turbo dev --filter=@psi-opora/tg-bot",
     "dev:max": "turbo dev --filter=@psi-opora/max-bot",
+    "dev:vk": "turbo dev --filter=@psi-opora/vk-bot",
     "dev:dashboard": "turbo dev --filter=@psi-opora/dashboard",
     "dev:clients": "turbo dev --filter=@psi-opora/clients",
     "dev:landing": "turbo dev --filter=@psi-opora/landing",

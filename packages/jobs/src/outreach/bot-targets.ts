@@ -18,11 +18,12 @@
  * возвращается в error — если бот так и не нашёлся, она попадёт в отчёт.
  */
 
-export type BotMessenger = "telegram" | "max";
+export type BotMessenger = "telegram" | "max" | "vk";
 
 export interface BotTargets {
 	telegram?: string;
 	max?: string;
+	vk?: string;
 	/** Сбой поиска в CRM — только если из-за него диалог мог не найтись. */
 	error?: string;
 }
@@ -50,7 +51,7 @@ export interface BotTargetDeps {
 const CONTACTS_LIMIT = 5;
 
 function isBotMessenger(value: string): value is BotMessenger {
-	return value === "telegram" || value === "max";
+	return value === "telegram" || value === "max" || value === "vk";
 }
 
 /** ID пользователя бота из IM-полей контакта. */
@@ -69,7 +70,7 @@ export function botUserIdsFromIm(
 		}
 		if (type !== "imol" || !value.toLowerCase().startsWith("imol|")) continue;
 		const [, connectorId = "", , userId = ""] = value.split("|");
-		const messenger = (["telegram", "max"] as const).find(
+		const messenger = (["telegram", "max", "vk"] as const).find(
 			(m) =>
 				botConnectorIds[m] &&
 				botConnectorIds[m]?.toLowerCase() === connectorId.toLowerCase(),
@@ -90,7 +91,8 @@ export async function resolveBotTargets(
 		if (!isBotMessenger(messenger) || !userId) return;
 		targets[messenger] ??= userId;
 	};
-	const complete = () => Boolean(targets.telegram && targets.max);
+	const complete = () =>
+		Boolean(targets.telegram && targets.max && targets.vk);
 	let crmError: string | undefined;
 
 	if (deps.findContactIdsByPhone) {
@@ -159,9 +161,10 @@ export async function createBotTargetLookup(
 
 	const api = resolveBitrixApi(memberId);
 	const portalKey = await resolveBitrixPortalKey(memberId).catch(() => null);
-	const [telegramConnector, maxConnector] = await Promise.all([
+	const [telegramConnector, maxConnector, vkConnector] = await Promise.all([
 		getBotConnector("telegram").catch(() => null),
 		getBotConnector("max").catch(() => null),
+		getBotConnector("vk").catch(() => null),
 	]);
 
 	const deps: BotTargetDeps = {
@@ -212,6 +215,7 @@ export async function createBotTargetLookup(
 		botConnectorIds: {
 			telegram: telegramConnector?.connectorId,
 			max: maxConnector?.connectorId,
+			vk: vkConnector?.connectorId,
 		},
 	};
 	return memoizeLastPhone((phone) => resolveBotTargets(phone, deps));

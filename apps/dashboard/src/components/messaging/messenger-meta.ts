@@ -5,6 +5,7 @@ import type { WidgetMessenger } from "@psi-opora/api";
 export const MESSENGER_LABELS: Record<WidgetMessenger, string> = {
 	telegram: "Telegram",
 	max: "MAX",
+	vk: "VK",
 	"telegram-personal": "Telegram (личный)",
 	"whatsapp-personal": "WhatsApp",
 	"max-personal": "MAX (личный)",

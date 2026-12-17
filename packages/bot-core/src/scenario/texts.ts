@@ -694,6 +694,8 @@ export const GUIDE_FILE_SIZE_KEY = "guide_file_size";
 export const TG_BOT_USERNAME_KEY = "KLUVAND_BOT";
 /** Username бота в MAX без «@». */
 export const MAX_BOT_USERNAME_KEY = "id525603925717_bot";
+/** Короткий адрес сообщества VK (screen_name) — для ссылок vk.me/<screen>?ref=. */
+export const VK_BOT_USERNAME_KEY = "VK_BOT_SCREEN_NAME";
 
 export interface GuideFile {
   url: string;

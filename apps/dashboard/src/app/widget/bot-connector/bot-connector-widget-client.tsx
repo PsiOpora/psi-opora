@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { orpcClient } from "@/lib/orpc/client";
 
-type Messenger = "telegram" | "max";
+type Messenger = "telegram" | "max" | "vk";
 type Status = "activating" | "done" | "error" | "needsToken";
 
 /**

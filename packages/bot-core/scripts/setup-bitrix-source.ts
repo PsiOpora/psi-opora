@@ -1,8 +1,10 @@
 import { registerBitrixSource } from "../src/utils/bitrix";
 
 const messenger = process.argv[2] ?? "telegram";
-if (messenger !== "telegram" && messenger !== "max") {
-	console.error("Использование: bun run setup:bitrix-source -- telegram | max");
+if (messenger !== "telegram" && messenger !== "max" && messenger !== "vk") {
+	console.error(
+		"Использование: bun run setup:bitrix-source -- telegram | max | vk",
+	);
 	process.exit(1);
 }
 

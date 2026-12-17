@@ -236,6 +236,28 @@
         "typescript": "7.0.2",
       },
     },
+    "apps/vk-bot": {
+      "name": "@psi-opora/vk-bot",
+      "version": "0.0.1",
+      "dependencies": {
+        "@hono/node-server": "2.1.11",
+        "@psi-opora/bitrix-client": "workspace:*",
+        "@psi-opora/bot-core": "workspace:*",
+        "@psi-opora/config": "workspace:*",
+        "@psi-opora/db": "workspace:*",
+        "@psi-opora/jobs": "workspace:*",
+        "@psi-opora/storage": "workspace:*",
+        "@psi-opora/telemetry": "workspace:*",
+        "hono": "4.13.22",
+        "zod": "4.6.7",
+      },
+      "devDependencies": {
+        "@psi-opora/tsconfig": "workspace:*",
+        "@types/bun": "1.4.5",
+        "@types/node": "26.6.6",
+        "typescript": "7.0.2",
+      },
+    },
     "packages/api": {
       "name": "@psi-opora/api",
       "dependencies": {
@@ -1012,6 +1034,8 @@
     "@psi-opora/unisender-client": ["@psi-opora/unisender-client@workspace:packages/unisender-client"],
 
     "@psi-opora/validators": ["@psi-opora/validators@workspace:packages/validators"],
+
+    "@psi-opora/vk-bot": ["@psi-opora/vk-bot@workspace:apps/vk-bot"],
 
     "@psi-opora/waha": ["@psi-opora/waha@workspace:packages/waha"],
 

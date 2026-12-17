@@ -9,7 +9,11 @@ import { botMessages } from "../schema/bot-messages";
  * этого. Личные номера и WhatsApp получают настоящие read-события и сюда не
  * относятся.
  */
-export const REPLY_READ_MESSENGERS: readonly string[] = ["telegram", "max"];
+export const REPLY_READ_MESSENGERS: readonly string[] = [
+	"telegram",
+	"max",
+	"vk",
+];
 
 /**
  * Поднимает до «read» исходящие сообщения официального бота, отправленные

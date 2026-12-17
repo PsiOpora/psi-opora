@@ -4,6 +4,7 @@ import {
 	resolveMaxBotToken,
 	resolveTelegramApiRoot,
 	resolveTelegramBotToken,
+	resolveVkBotToken,
 } from "@psi-opora/bot-core";
 import { logger } from "@psi-opora/config";
 import { RUSSIAN_TRUSTED_ROOT_CA } from "./certs/russian-trusted-ca";
@@ -12,7 +13,7 @@ import { fetchWithCa } from "./fetch-with-ca";
 /** Клиент заблокировал/остановил бота или удалил чат — штатная ситуация, а не
  * сбой: пишем warn, чтобы logger.error не уходил исключением в SigNoz. */
 function logSendFailed(meta: {
-	messenger: "telegram" | "max";
+	messenger: Messenger;
 	userId: string;
 	attempt: number;
 	status: number;
@@ -25,7 +26,90 @@ function logSendFailed(meta: {
 	logger.error("messenger.send.failed", undefined, meta);
 }
 
-export type Messenger = "telegram" | "max";
+export type Messenger = "telegram" | "max" | "vk";
+
+/**
+ * Вызов VK API (api.vk.com/method/<method>): авторизация ключом сообщества,
+ * ответ либо {response}, либо {error: {error_code, error_msg}}.
+ * VK не использует markdown — сообщения уходят простым текстом.
+ */
+const VK_API_VERSION = "5.199";
+
+export class VkApiError extends Error {
+	constructor(
+		public readonly errorCode: number,
+		message: string,
+	) {
+		super(message);
+		this.name = "VkApiError";
+	}
+}
+
+async function vkApi<T>(
+	token: string,
+	method: string,
+	params: Record<string, string | number | undefined>,
+): Promise<T> {
+	const body = new URLSearchParams();
+	body.set("access_token", token);
+	body.set("v", VK_API_VERSION);
+	for (const [key, value] of Object.entries(params)) {
+		if (value !== undefined) body.set(key, String(value));
+	}
+	const res = await fetch(`https://api.vk.com/method/${method}`, {
+		method: "POST",
+		headers: { "Content-Type": "application/x-www-form-urlencoded" },
+		body,
+		signal: AbortSignal.timeout(30_000),
+	});
+	const json = (await res.json().catch(() => null)) as {
+		response?: T;
+		error?: { error_code?: number; error_msg?: string };
+	} | null;
+	if (json?.error) {
+		throw new VkApiError(
+			json.error.error_code ?? 0,
+			json.error.error_msg ?? `VK error ${json.error.error_code}`,
+		);
+	}
+	if (!res.ok) throw new Error(`VK HTTP ${res.status}`);
+	if (json && "response" in json) return json.response as T;
+	throw new Error("VK вернул пустой ответ");
+}
+
+/** error_code 6 — too many requests per second; 9 — flood control. */
+function vkIsRateLimited(err: unknown): boolean {
+	return (
+		err instanceof VkApiError && (err.errorCode === 6 || err.errorCode === 9)
+	);
+}
+
+/** 901/902/907 — пользователь запретил сообщения сообщества/удалил диалог:
+ * штатная ситуация (аналог блокировки бота в Telegram/MAX). */
+function vkIsRecipientUnavailable(err: unknown): boolean {
+	return (
+		err instanceof VkApiError &&
+		(err.errorCode === 901 || err.errorCode === 902 || err.errorCode === 907)
+	);
+}
+
+/** Клавиатура VK в формате callback-кнопок; payload кнопки — JSON {"a": action},
+ * т.к. в message_event VK возвращает payload объектом. */
+function vkKeyboard(buttons: MessengerButton[][]): string {
+	return JSON.stringify({
+		inline: true,
+		buttons: buttons.map((row) =>
+			row.map((b) => ({
+				action: {
+					type: "callback",
+					label: b.text,
+					payload: { a: b.payload },
+				},
+				color: "primary",
+			})),
+		),
+	});
+}
 
 // Как и apps/tg-bot (packages/bot-core/src/bot.ts) — вычисляются один раз
 // при загрузке модуля, чтобы ответы операторов из apps/clients/apps/dashboard
@@ -253,6 +337,52 @@ async function sendMax(
 	});
 	throw new Error(
 		`MAX: лимит запросов (429) не снялся после ${RATE_LIMIT_ATTEMPTS} попыток`,
+	);
+}
+
+async function sendVk(
+	userId: string,
+	text: string,
+	buttons?: MessengerButton[][],
+): Promise<string | undefined> {
+	const token = await resolveVkBotToken();
+	if (!token) throw new Error("Токен VK-бота не задан в БД");
+
+	for (let attempt = 1; attempt <= RATE_LIMIT_ATTEMPTS + 1; attempt++) {
+		try {
+			const messageId = await vkApi<number>(token, "messages.send", {
+				user_id: userId,
+				random_id: Math.floor(Math.random() * 2 ** 31),
+				message: text,
+				...(buttons?.length ? { keyboard: vkKeyboard(buttons) } : {}),
+			});
+			logger.info("messenger.send.ok", { messenger: "vk", userId, attempt });
+			return String(messageId);
+		} catch (err) {
+			if (vkIsRateLimited(err) && attempt <= RATE_LIMIT_ATTEMPTS) {
+				await sleep(1000 * attempt);
+				continue;
+			}
+			if (!vkIsRecipientUnavailable(err)) {
+				logSendFailed({
+					messenger: "vk",
+					userId,
+					attempt,
+					status: 200,
+					description: (err as Error).message,
+				});
+			} else {
+				logger.warn("messenger.send.recipient_unavailable", {
+					messenger: "vk",
+					userId,
+					attempt,
+				});
+			}
+			throw err;
+		}
+	}
+	throw new Error(
+		`VK: лимит запросов не снялся после ${RATE_LIMIT_ATTEMPTS} попыток`,
 	);
 }
 
@@ -486,8 +616,108 @@ async function sendMaxMedia(
 		: new Error("MAX: не удалось отправить вложение");
 }
 
+/**
+ * Загрузка вложения в VK — двухшаговый флоу, как у MAX: сначала upload-server
+ * (photos/docs в зависимости от kind), затем POST бинарника и save-метод,
+ * возвращающий строку вложения вида photo<owner>_<id>/doc<owner>_<id> для
+ * messages.send. Голосовые VK хочет типом audio_message в docs-upload.
+ */
+async function vkUploadAttachment(
+	token: string,
+	userId: string,
+	attachment: MessengerMediaAttachment,
+): Promise<string> {
+	const isPhoto = attachment.kind === "image";
+	const docType = attachment.kind === "voice" ? "audio_message" : "doc";
+
+	const server = isPhoto
+		? await vkApi<{ upload_url: string }>(
+				token,
+				"photos.getMessagesUploadServer",
+				{ peer_id: userId },
+			)
+		: await vkApi<{ upload_url: string }>(
+				token,
+				"docs.getMessagesUploadServer",
+				{ type: docType, peer_id: userId },
+			);
+
+	const form = new FormData();
+	form.append(
+		isPhoto ? "photo" : "file",
+		new Blob([attachment.bytes as Uint8Array<ArrayBuffer>], {
+			type: attachment.mimeType,
+		}),
+		attachment.fileName,
+	);
+	const uploadRes = await fetch(server.upload_url, {
+		method: "POST",
+		body: form,
+		signal: AbortSignal.timeout(60_000),
+	});
+	if (!uploadRes.ok) {
+		throw new Error(
+			`VK: загрузка вложения не удалась (HTTP ${uploadRes.status})`,
+		);
+	}
+	const uploaded = (await uploadRes.json().catch(() => null)) as {
+		photo?: string;
+		server?: number;
+		hash?: string;
+		file?: string;
+	} | null;
+
+	if (isPhoto) {
+		if (!uploaded?.photo || uploaded.server == null || !uploaded.hash) {
+			throw new Error("VK не вернул данные загруженного фото");
+		}
+		const saved = await vkApi<Array<{ id: number; owner_id: number }>>(
+			token,
+			"photos.saveMessagesPhoto",
+			{ photo: uploaded.photo, server: uploaded.server, hash: uploaded.hash },
+		);
+		const photo = saved[0];
+		if (!photo) throw new Error("VK не сохранил фото");
+		return `photo${photo.owner_id}_${photo.id}`;
+	}
+
+	if (!uploaded?.file) throw new Error("VK не вернул file вложения");
+	const saved = await vkApi<{
+		type?: string;
+		doc?: { id: number; owner_id: number };
+		audio_message?: { id: number; owner_id: number };
+	}>(token, "docs.save", { file: uploaded.file, title: attachment.fileName });
+	const doc = saved.doc ?? saved.audio_message;
+	if (!doc) throw new Error("VK не сохранил документ");
+	return `${saved.type ?? "doc"}${doc.owner_id}_${doc.id}`;
+}
+
+async function sendVkMedia(
+	userId: string,
+	attachment: MessengerMediaAttachment,
+	caption?: string,
+): Promise<string | undefined> {
+	const token = await resolveVkBotToken();
+	if (!token) throw new Error("Токен VK-бота не задан в БД");
+
+	const attachmentString = await vkUploadAttachment(token, userId, attachment);
+	const messageId = await vkApi<number>(token, "messages.send", {
+		user_id: userId,
+		random_id: Math.floor(Math.random() * 2 ** 31),
+		message: caption ?? "",
+		attachment: attachmentString,
+	});
+	logger.info("messenger.send.ok", {
+		messenger: "vk",
+		userId,
+		attempt: 1,
+		media: attachment.kind,
+	});
+	return String(messageId);
+}
+
 /** Отправка фото/файла пользователю мессенджера (Bot API sendPhoto/
- * sendDocument для Telegram, uploads+attachments для MAX). caption — опциональная
+ * sendDocument для Telegram, uploads+attachments для MAX и VK). caption — опциональная
  * подпись, как text у sendMessengerMessage. */
 export async function sendMessengerMediaMessage(
 	messenger: Messenger,
@@ -497,6 +727,9 @@ export async function sendMessengerMediaMessage(
 ): Promise<string | undefined> {
 	if (messenger === "telegram") {
 		return sendTelegramMedia(userId, attachment, caption);
+	}
+	if (messenger === "vk") {
+		return sendVkMedia(userId, attachment, caption);
 	}
 	return sendMaxMedia(userId, attachment, caption);
 }
@@ -509,6 +742,7 @@ export async function sendMessengerMessage(
 	buttons?: MessengerButton[][],
 ): Promise<string | undefined> {
 	if (messenger === "telegram") return sendTelegram(userId, text, buttons);
+	if (messenger === "vk") return sendVk(userId, text, buttons);
 	return sendMax(userId, text, buttons);
 }
 
@@ -589,6 +823,21 @@ async function editMaxMessage(externalId: string, text: string): Promise<void> {
 	}
 }
 
+async function editVkMessage(
+	userId: string,
+	externalId: string,
+	text: string,
+): Promise<void> {
+	const token = await resolveVkBotToken();
+	if (!token) throw new Error("Токен VK-бота не задан в БД");
+
+	await vkApi(token, "messages.edit", {
+		peer_id: userId,
+		message_id: externalId,
+		message: text,
+	});
+}
+
 /** Редактирует ранее отправленное ботом текстовое сообщение. */
 export async function editMessengerMessage(
 	messenger: Messenger,
@@ -598,6 +847,8 @@ export async function editMessengerMessage(
 ): Promise<void> {
 	if (messenger === "telegram") {
 		await editTelegramMessage(userId, externalId, text);
+	} else if (messenger === "vk") {
+		await editVkMessage(userId, externalId, text);
 	} else {
 		await editMaxMessage(externalId, text);
 	}
@@ -653,6 +904,16 @@ async function deleteMaxMessage(externalId: string): Promise<void> {
 	}
 }
 
+async function deleteVkMessage(externalId: string): Promise<void> {
+	const token = await resolveVkBotToken();
+	if (!token) throw new Error("Токен VK-бота не задан в БД");
+
+	await vkApi(token, "messages.delete", {
+		message_ids: externalId,
+		delete_for_all: 1,
+	});
+}
+
 /** Удаляет ранее отправленное ботом сообщение у клиента. */
 export async function deleteMessengerMessage(
 	messenger: Messenger,
@@ -661,6 +922,8 @@ export async function deleteMessengerMessage(
 ): Promise<void> {
 	if (messenger === "telegram") {
 		await deleteTelegramMessage(userId, externalId);
+	} else if (messenger === "vk") {
+		await deleteVkMessage(externalId);
 	} else {
 		await deleteMaxMessage(externalId);
 	}
@@ -714,13 +977,75 @@ async function setMaxWebhook(): Promise<void> {
 }
 
 /**
+ * ID сообщества, которому принадлежит ключ доступа: с community-токеном
+ * groups.getById без параметров возвращает именно это сообщество.
+ */
+async function fetchVkGroupId(token: string): Promise<number> {
+	const groups = await vkApi<Array<{ id: number }>>(
+		token,
+		"groups.getById",
+		{},
+	);
+	const group = groups[0];
+	if (!group) {
+		throw new Error(
+			"VK не вернул сообщество по токену — проверьте, что это ключ доступа сообщества",
+		);
+	}
+	return group.id;
+}
+
+/**
+ * Callback API ВКонтакте: регистрируем наш сервер на события message_new/
+ * message_event. Само подтверждение сервера (событие confirmation) vk-bot
+ * обслуживает сам — код подтверждения он запрашивает у VK в момент первого
+ * вызова (см. apps/vk-bot/src/server.ts), поэтому здесь оно не нужно.
+ */
+async function setVkWebhook(): Promise<void> {
+	const token = await resolveVkBotToken();
+	const webhookUrl = process.env.VK_WEBHOOK_URL;
+	if (!token) throw new Error("Токен VK-бота не задан в БД");
+	if (!webhookUrl) throw new Error("VK_WEBHOOK_URL не задан");
+
+	const groupId = await fetchVkGroupId(token);
+	const url = webhookUrl.replace(/\/$/, "");
+
+	// Повторная активация не должна плодить серверы: если наш URL уже
+	// зарегистрирован — просто обновляем типы событий на нём.
+	const servers = await vkApi<{
+		items?: Array<{ id: number; url?: string; status?: string }>;
+	}>(token, "groups.getCallbackServers", { group_id: groupId });
+	const existing = servers.items?.find((server) => server.url === url);
+
+	let serverId = existing?.id;
+	if (!serverId) {
+		const added = await vkApi<{ server_id?: number }>(
+			token,
+			"groups.addCallbackServer",
+			{ group_id: groupId, url, title: "psi-opora vk-bot" },
+		);
+		serverId = added.server_id;
+	}
+	if (!serverId) throw new Error("VK не вернул server_id callback-сервера");
+
+	await vkApi(token, "groups.setCallbackSettings", {
+		group_id: groupId,
+		server_id: serverId,
+		message_new: 1,
+		message_event: 1,
+		api_version: VK_API_VERSION,
+	});
+}
+
+/**
  * Настраивает доставку апдейтов бота — вызывается автоматически при
  * активации канала в Контакт-центре (packages/api/src/routers/bot-connector).
- * MAX: вебхук на наш деплой (`MAX_WEBHOOK_URL`). Telegram: бот работает через
- * long polling, поэтому вебхук, наоборот, снимается.
+ * MAX/VK: вебхук на наш деплой (`MAX_WEBHOOK_URL`/`VK_WEBHOOK_URL`).
+ * Telegram: бот работает через long polling, поэтому вебхук, наоборот, снимается.
  */
 export async function setMessengerWebhook(messenger: Messenger): Promise<void> {
 	if (messenger === "telegram") await disableTelegramWebhook();
+	else if (messenger === "vk") await setVkWebhook();
 	else await setMaxWebhook();
 }
 
@@ -770,10 +1095,26 @@ async function fetchMaxUsername(): Promise<string> {
  * username нет, значение кэшируется в bot_texts (TG_BOT_USERNAME_KEY /
  * MAX_BOT_USERNAME_KEY) и может быть поправлено вручную.
  */
+/** Короткий адрес сообщества (screen_name) — для ссылок vk.me/<screen>?ref=...
+ * аналог username бота в Telegram/MAX. */
+async function fetchVkUsername(): Promise<string> {
+	const token = await resolveVkBotToken();
+	if (!token) throw new Error("Токен VK-бота не задан в БД");
+
+	const groups = await vkApi<Array<{ screen_name?: string }>>(
+		token,
+		"groups.getById",
+		{},
+	);
+	const screenName = groups[0]?.screen_name?.trim();
+	if (!screenName) throw new Error("VK не вернул короткий адрес сообщества");
+	return screenName;
+}
+
 export async function resolveMessengerBotUsername(
 	messenger: Messenger,
 ): Promise<string> {
-	return messenger === "telegram"
-		? fetchTelegramUsername()
-		: fetchMaxUsername();
+	if (messenger === "telegram") return fetchTelegramUsername();
+	if (messenger === "vk") return fetchVkUsername();
+	return fetchMaxUsername();
 }

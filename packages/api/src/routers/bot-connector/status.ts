@@ -5,7 +5,7 @@ import { bitrixProcedure } from "../../orpc";
 import type { BotConnectorView } from "./types";
 
 async function toView(
-	messenger: "telegram" | "max",
+	messenger: "telegram" | "max" | "vk",
 ): Promise<BotConnectorView | null> {
 	const row = await getBotConnector(messenger);
 	if (!row) return null;
@@ -23,13 +23,15 @@ export const status = bitrixProcedure.handler(
 	async (): Promise<{
 		telegram: BotConnectorView | null;
 		max: BotConnectorView | null;
+		vk: BotConnectorView | null;
 	}> => {
 		try {
-			const [telegram, max] = await Promise.all([
+			const [telegram, max, vk] = await Promise.all([
 				toView("telegram"),
 				toView("max"),
+				toView("vk"),
 			]);
-			return { telegram, max };
+			return { telegram, max, vk };
 		} catch (err) {
 			logger.error(
 				"bot-connector.status: не удалось получить статус коннекторов из БД",

@@ -271,7 +271,7 @@ export async function markDealVisitsSummarized(
 		.where(eq(yandexMetrikaDealVisitors.dealId, dealId));
 }
 
-export type YandexMetrikaMessenger = "telegram" | "max";
+export type YandexMetrikaMessenger = "telegram" | "max" | "vk";
 
 /**
  * Запоминает ClientID/yclid визита, с которым пользователь открыл бота.

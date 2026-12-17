@@ -89,6 +89,7 @@ export function CampaignStartLinks({ keyword }: { keyword: string }) {
 	const code = keyword.trim();
 	const telegram = stripAt(usernames?.telegram ?? "");
 	const max = stripAt(usernames?.max ?? "");
+	const vk = stripAt(usernames?.vk ?? "");
 
 	if (!code) return null;
 
@@ -102,7 +103,7 @@ export function CampaignStartLinks({ keyword }: { keyword: string }) {
 		);
 	}
 
-	if (!telegram && !max) {
+	if (!telegram && !max && !vk) {
 		return (
 			<p className="text-xs text-muted-foreground">
 				Готовая ссылка появится, когда будет указан username бота — блок «Ссылки
@@ -193,6 +194,7 @@ export function CampaignSourceLinks({ keyword }: { keyword: string }) {
 	const code = keyword.trim();
 	const telegram = stripAt(usernames?.telegram ?? "");
 	const max = stripAt(usernames?.max ?? "");
+	const vk = stripAt(usernames?.vk ?? "");
 
 	if (!code || !isStartParamSafe(code)) return null;
 
@@ -255,7 +257,7 @@ export function CampaignSourceLinks({ keyword }: { keyword: string }) {
 				</p>
 			)}
 			{compound &&
-				(telegram || max ? (
+				(telegram || max || vk ? (
 					<div className="flex flex-col gap-1">
 						{links.map((link) => (
 							<LinkRow key={link.url} label={link.label} url={link.url} />
@@ -277,7 +279,7 @@ function UsernameField({
 	value,
 	onChange,
 }: {
-	messenger: "telegram" | "max";
+	messenger: "telegram" | "max" | "vk";
 	label: string;
 	placeholder: string;
 	value: string;
@@ -339,12 +341,14 @@ export function BotUsernamesEditor() {
 	const { data } = useBotUsernames();
 	const [telegram, setTelegram] = useState("");
 	const [max, setMax] = useState("");
+	const [vk, setVk] = useState("");
 
 	// Значения приходят запросом — подставляем, как только загрузились.
 	useEffect(() => {
 		if (!data) return;
 		setTelegram(data.telegram);
 		setMax(data.max);
+		setVk(data.vk);
 	}, [data]);
 
 	const save = useMutation(
@@ -362,7 +366,8 @@ export function BotUsernamesEditor() {
 
 	const dirty =
 		stripAt(telegram) !== (data?.telegram ?? "") ||
-		stripAt(max) !== (data?.max ?? "");
+		stripAt(max) !== (data?.max ?? "") ||
+		stripAt(vk) !== (data?.vk ?? "");
 
 	return (
 		<div className="grid gap-3 rounded-lg border border-dashed bg-muted/30 p-3">
@@ -389,6 +394,13 @@ export function BotUsernamesEditor() {
 					value={max}
 					onChange={setMax}
 				/>
+				<UsernameField
+					messenger="vk"
+					label="Короткий адрес сообщества VK"
+					placeholder="psiopora"
+					value={vk}
+					onChange={setVk}
+				/>
 			</div>
 			<Alert>
 				<AlertDescription className="text-xs">
@@ -403,7 +415,11 @@ export function BotUsernamesEditor() {
 				className="self-start"
 				disabled={!dirty || save.isPending}
 				onClick={() =>
-					save.mutate({ telegram: stripAt(telegram), max: stripAt(max) })
+					save.mutate({
+						telegram: stripAt(telegram),
+						max: stripAt(max),
+						vk: stripAt(vk),
+					})
 				}
 			>
 				{save.isPending ? "Сохраняем…" : "Сохранить username"}

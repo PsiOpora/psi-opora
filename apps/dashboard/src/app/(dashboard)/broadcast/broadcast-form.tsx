@@ -43,9 +43,10 @@ export interface StageOption {
 }
 
 const CHANNEL_LABEL: Record<BroadcastChannel, string> = {
-	auto: "Авто — Telegram или MAX (что есть у контакта)",
+	auto: "Авто — Telegram, MAX или VK (что есть у контакта)",
 	telegram: "Только Telegram",
 	max: "Только MAX",
+	vk: "Только VK",
 };
 
 export function BroadcastForm({ stages }: { stages: StageOption[] }) {

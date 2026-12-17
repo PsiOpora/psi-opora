@@ -22,12 +22,23 @@ export const edit = bitrixProcedure
 
 			if (
 				!row ||
-				(row.messenger !== "telegram" && row.messenger !== "max") ||
+				(row.messenger !== "telegram" &&
+					row.messenger !== "max" &&
+					row.messenger !== "vk") ||
 				!row.externalId
 			) {
 				return {
 					error:
 						"Сообщение нельзя изменить: оно отправлено другим оператором или не содержит внешний ID",
+				};
+			}
+			if (
+				row.messenger === "vk" &&
+				Date.now() - row.createdAt.getTime() >= 24 * 60 * 60 * 1000
+			) {
+				return {
+					error:
+						"VK позволяет изменять сообщения сообщества только в течение 24 часов",
 				};
 			}
 			if (

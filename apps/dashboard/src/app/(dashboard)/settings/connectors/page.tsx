@@ -23,6 +23,7 @@ export default function BotConnectorsPage() {
 
 			<BotConnectorCard messenger="telegram" label="Telegram" />
 			<BotConnectorCard messenger="max" label="MAX" />
+			<BotConnectorCard messenger="vk" label="VK" />
 
 			<TgPersonalConnectorCard />
 

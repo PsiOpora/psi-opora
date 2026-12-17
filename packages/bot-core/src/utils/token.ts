@@ -15,3 +15,8 @@ export async function resolveMaxBotToken(): Promise<string> {
 	const row = await getBotConnector("max");
 	return row?.botTokenEncrypted ? decryptSecret(row.botTokenEncrypted) : "";
 }
+
+export async function resolveVkBotToken(): Promise<string> {
+	const row = await getBotConnector("vk");
+	return row?.botTokenEncrypted ? decryptSecret(row.botTokenEncrypted) : "";
+}

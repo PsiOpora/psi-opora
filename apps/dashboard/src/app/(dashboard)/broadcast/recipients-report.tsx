@@ -58,6 +58,7 @@ const MESSENGER_FILTERS = [
 	{ value: "all", label: "Все мессенджеры" },
 	{ value: "telegram", label: "Telegram" },
 	{ value: "max", label: "MAX" },
+	{ value: "vk", label: "VK" },
 	{ value: "none", label: "Без мессенджера" },
 ] as const;
 
@@ -76,6 +77,7 @@ type TestResult = { ok: boolean; error?: string };
 function messengerLabel(messenger: BroadcastRecipient["messenger"]): string {
 	if (messenger === "telegram") return "Telegram";
 	if (messenger === "max") return "MAX";
+	if (messenger === "vk") return "VK";
 	return "—";
 }
 
@@ -110,7 +112,9 @@ export function RecipientsReport({
 		return report.recipients.filter((r) => {
 			if (messengerFilter === "none" && r.messenger) return false;
 			if (
-				(messengerFilter === "telegram" || messengerFilter === "max") &&
+				(messengerFilter === "telegram" ||
+					messengerFilter === "max" ||
+					messengerFilter === "vk") &&
 				r.messenger !== messengerFilter
 			) {
 				return false;

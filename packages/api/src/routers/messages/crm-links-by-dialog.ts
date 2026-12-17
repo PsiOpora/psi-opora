@@ -29,7 +29,7 @@ async function resolveBotMessenger(
 	memberId: string | null,
 ): Promise<InboxMessenger | null> {
 	const candidates = await Promise.all(
-		(["telegram", "max"] as const).map(async (messenger) => ({
+		(["telegram", "max", "vk"] as const).map(async (messenger) => ({
 			messenger,
 			connector: await getBotConnector(messenger).catch(() => null),
 		})),

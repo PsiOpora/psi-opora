@@ -6,14 +6,15 @@ export const MESSAGE_MAX_LENGTH = 4000;
 /** Порог «большой аудитории» — дальше показываем усиленное предупреждение. */
 export const LARGE_AUDIENCE_THRESHOLD = 300;
 
-const messengerSchema = z.enum(["telegram", "max"]);
-const broadcastChannelSchema = z.enum(["auto", "telegram", "max"]);
+const messengerSchema = z.enum(["telegram", "max", "vk"]);
+const broadcastChannelSchema = z.enum(["auto", "telegram", "max", "vk"]);
 /** Шире messengerSchema — только для виджета «Мессенджер» в CRM, где
  * дополнительно доступны личные номера Telegram (packages/tg-userbot),
  * WhatsApp (packages/waha) и MAX (packages/max-userbot). */
 const widgetMessengerSchema = z.enum([
 	"telegram",
 	"max",
+	"vk",
 	"telegram-personal",
 	"whatsapp-personal",
 	"max-personal",

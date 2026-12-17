@@ -20,8 +20,8 @@ export default function BotConnectorWidgetPage() {
 
 function BotConnectorWidgetPageContent() {
 	const searchParams = useSearchParams();
-	const messenger =
-		searchParams.get("messenger") === "max" ? "max" : "telegram";
+	const raw = searchParams.get("messenger");
+	const messenger = raw === "max" || raw === "vk" ? raw : "telegram";
 	const lineId = searchParams.get("line") ?? "";
 
 	return (

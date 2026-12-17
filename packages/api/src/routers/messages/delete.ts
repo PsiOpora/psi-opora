@@ -125,7 +125,11 @@ export const deleteMessage = bitrixProcedure
 
 			let connector: OpenLineRef | undefined;
 			let whatsappSession: string | undefined;
-			if (row.messenger === "telegram" || row.messenger === "max") {
+			if (
+				row.messenger === "telegram" ||
+				row.messenger === "max" ||
+				row.messenger === "vk"
+			) {
 				const botConnector = await getBotConnector(row.messenger);
 				if (botConnector) {
 					connector = {
@@ -178,7 +182,11 @@ export const deleteMessage = bitrixProcedure
 			}
 
 			try {
-				if (row.messenger === "telegram" || row.messenger === "max") {
+				if (
+					row.messenger === "telegram" ||
+					row.messenger === "max" ||
+					row.messenger === "vk"
+				) {
 					await deleteMessengerMessage(
 						row.messenger,
 						row.userId,

@@ -21,12 +21,13 @@ export function isCredentialsError(message: string): boolean {
  * разработка) обычно нет скоупа imopenlines, а у вебхука ботов — есть.
  */
 function botWebhookUrl(messenger: string): string | null {
-	if (messenger !== "telegram" && messenger !== "max") {
+	if (messenger !== "telegram" && messenger !== "max" && messenger !== "vk") {
 		// Личные номера (telegram-personal/whatsapp-personal) не имеют своего
 		// вебхука бота — фолбэка для них нет, есть только OAuth-сессия дашборда.
 		return null;
 	}
-	const prefix = messenger === "telegram" ? "TG" : "MAX";
+	const prefix =
+		messenger === "telegram" ? "TG" : messenger === "max" ? "MAX" : "VK";
 	return (
 		process.env[`${prefix}_BITRIX_WEBHOOK_URL`] ??
 		process.env.BITRIX_WEBHOOK_URL ??

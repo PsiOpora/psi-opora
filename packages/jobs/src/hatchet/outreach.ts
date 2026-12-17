@@ -60,6 +60,7 @@ const BOT_LOOKUP_PAUSE_MS = 1000;
 const JOURNAL_MESSENGER: Record<MessengerChannel, string> = {
 	max_bot: "max",
 	telegram_bot: "telegram",
+	vk_bot: "vk",
 	max: "max-personal",
 	telegram: "telegram-personal",
 	whatsapp: "whatsapp-personal",
@@ -146,6 +147,7 @@ export const deliverOutreach = CreateTaskWorkflow({
 			const findTargets = await createBotTargetLookup(memberId);
 			senders.push(createBotSender("max_bot", findTargets));
 			senders.push(createBotSender("telegram_bot", findTargets));
+			senders.push(createBotSender("vk_bot", findTargets));
 		}
 		const needsCardLookup = plan.channels.some(
 			(c) => c.channel === "max" || c.channel === "telegram",

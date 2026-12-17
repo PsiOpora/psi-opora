@@ -150,7 +150,7 @@ export function sendConsultationGoalToYandexMetrika(
  * packages/jobs/src/yandex-metrika-stage-goals.ts). Ошибка не мешает /start.
  */
 export async function rememberYandexMetrikaVisitor(
-	messenger: "telegram" | "max",
+	messenger: "telegram" | "max" | "vk",
 	userId: string | number | undefined,
 	visitor: { clientId?: string; yclid?: string },
 	visitedAt: Date,

@@ -150,7 +150,9 @@ export function botDeliveryLabel(
 	messenger: Messenger | "whatsapp-personal",
 ): string {
 	if (messenger === "whatsapp-personal") return "WhatsApp";
-	return messenger === "telegram" ? "Telegram-бот" : "MAX-бот";
+	if (messenger === "telegram") return "Telegram-бот";
+	if (messenger === "vk") return "VK-бот";
+	return "MAX-бот";
 }
 
 /**
