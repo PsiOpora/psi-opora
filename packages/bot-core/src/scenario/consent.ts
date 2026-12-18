@@ -50,12 +50,19 @@ export function needsKnownContact(
 	action: ScenarioAction,
 ): boolean {
 	if (!state) return false;
-	if (state.step === "entry") {
-		return action === "sc_consult" || action === "sc_guide";
+	const applicationBranch =
+		action === "sc_consult" ||
+		action === "sc_free_group" ||
+		action === "sc_paid_group";
+	// Из главного меню/после завершённой ветки CRM подсказывает, есть ли уже
+	// действующее согласие и какие данные можно не переспрашивать.
+	if (
+		state.step === "entry" ||
+		state.step === "subscribe" ||
+		state.step === "done"
+	) {
+		return applicationBranch;
 	}
-	return (
-		state.step === "consent" &&
-		state.flow === "consult" &&
-		action === "consent_agree"
-	);
+	if (state.step === "confirm") return action === "sc_confirm";
+	return state.step === "consent" && action === "consent_agree";
 }

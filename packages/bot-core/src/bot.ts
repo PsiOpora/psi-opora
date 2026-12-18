@@ -16,6 +16,7 @@ import {
 	startConsultation,
 	startGuideCampaign,
 	startScenario,
+	startTargetFlow,
 } from "./scenario/engine";
 import {
 	handleGuideDiagnosticRequest,
@@ -23,7 +24,7 @@ import {
 	looksLikeDiagnosticConsent,
 	resolveGuideCampaignStart,
 } from "./scenario/guide-campaign";
-import { resolveStartUtm } from "./scenario/marketing-campaign";
+import { resolveBotStart } from "./scenario/marketing-campaign";
 import {
 	getScenarioTexts,
 	resolveGuideFile,
@@ -58,11 +59,7 @@ import {
 } from "./utils/telegram-proxy";
 import { DB_TIMEOUT_MS, logSlowUpdate, withTimeout } from "./utils/timeout";
 import { upsertBotUserProfile } from "./utils/user-profile";
-import {
-	decodeStartParam,
-	extractYmClientId,
-	formatUtmLog,
-} from "./utils/utm";
+import { decodeStartParam, extractYmClientId, formatUtmLog } from "./utils/utm";
 import { rememberYandexMetrikaVisitor } from "./utils/yandex-metrika";
 
 export const log = (msg: string) => {
@@ -240,7 +237,7 @@ export interface BotOptions {
 }
 
 interface TelegramScenarioMessage extends Omit<ScenarioMessage, "buttons"> {
-	buttons?: Array<Array<{ label: string; action: string }>>;
+	buttons?: Array<Array<{ label: string; action?: string; url?: string }>>;
 }
 
 function toTelegramInlineKeyboard(
@@ -250,7 +247,16 @@ function toTelegramInlineKeyboard(
 	const keyboard = new InlineKeyboard();
 	message.buttons.forEach((row, index) => {
 		if (index > 0) keyboard.row();
-		for (const button of row) keyboard.text(button.label, button.action);
+		for (const button of row) {
+			if (button.url) keyboard.url(button.label, button.url);
+			else if (button.action)
+				keyboard.text(
+					button.label,
+					button.confirmToken
+						? `sc_confirm:${button.confirmToken}`
+						: button.action,
+				);
+		}
 	});
 	return keyboard;
 }
@@ -583,6 +589,7 @@ export function createBot({
 		if (!chatId) return;
 		ctx.session.scenario = out.state;
 		await dispatchScenarioOutput(out, {
+			redis,
 			messenger: "telegram",
 			chatId,
 			texts,
@@ -597,7 +604,18 @@ export function createBot({
 			ymClientId: ctx.session.ymClientId,
 			yclid: ctx.session.yclid,
 			guideCampaign,
-			waitForOpenLine: () => background.waitForOpenLine(chatKeyOf(chatId)),
+			waitForOpenLine: () =>
+				withTimeout(
+					background.waitForOpenLine(chatKeyOf(chatId)),
+					1_500,
+					"ожидание пересылки в Открытую линию",
+				).catch((err) => {
+					// Клиент не должен ждать зависший Bitrix: контакт/сделка будут
+					// созданы без привязки к диалогу, а следующая пересылка её доберёт.
+					log(
+						`[WARN] ожидание Открытой линии chat=${chatId}: ${describeError(err)}`,
+					);
+				}),
 		});
 	};
 
@@ -640,9 +658,37 @@ export function createBot({
 			new Date(ctx.message.date * 1000),
 		);
 
-		const resolved = startParam
-			? await resolveGuideCampaignStart(startParam)
-			: null;
+		// Повторный целевой переход во время ручного диалога не должен
+		// перебивать оператора автоматической веткой. /start без метки считаем
+		// явным возвратом в меню и разрешаем.
+		if (ctx.session.operatorMode && startParam) {
+			log(
+				`[START] пропущен целевой вход в режиме оператора user=${ctx.from?.id} param=${startParam} messenger=telegram`,
+			);
+			return;
+		}
+		if (ctx.session.operatorMode && !startParam) {
+			delete ctx.session.operatorMode;
+		}
+
+		const { target, resolved, utm } = await resolveBotStart(startParam);
+		if (target) {
+			if (target.source) ctx.session.source = target.source;
+			log(
+				`[START] user=${ctx.from?.id} chat=${ctx.chat?.id} target=${target.flow}${target.source ? ` source=${target.source}` : ""} messenger=telegram`,
+			);
+			collectProfileInBackground(ctx);
+			const texts = await getScenarioTexts();
+			await dispatch(
+				ctx,
+				startTargetFlow(target.flow, texts, await lookupKnownContact(ctx), {
+					deeplink: true,
+				}),
+				texts,
+			);
+			return;
+		}
+
 		if (resolved) {
 			const { campaign, source } = resolved;
 			log(
@@ -661,7 +707,7 @@ export function createBot({
 			return;
 		}
 
-		const utm = await resolveStartUtm(startParam);
+		if (!utm) return;
 		if (utm.campaign) {
 			ctx.session.campaign = utm.campaign;
 		}
@@ -675,11 +721,19 @@ export function createBot({
 		collectProfileInBackground(ctx);
 
 		const texts = await getScenarioTexts();
-		await dispatch(ctx, startScenario(texts), texts);
+		await dispatch(
+			ctx,
+			startScenario(texts, await lookupKnownContact(ctx)),
+			texts,
+		);
 	});
 
 	bot.on("callback_query:data", async (ctx) => {
-		const action = ctx.callbackQuery.data;
+		const payload = ctx.callbackQuery.data;
+		const confirmToken = payload.startsWith("sc_confirm:")
+			? payload.slice(11)
+			: undefined;
+		const action = confirmToken ? "sc_confirm" : payload;
 		const stageConsent = parseStageConsentPayload(action);
 		// «query is too old» (400) — кнопку нажали давно или апдейт пришёл ретраем;
 		// ответ на callback нужен лишь чтобы убрать «часики», сценарий от него не
@@ -796,7 +850,14 @@ export function createBot({
 				? await lookupKnownContact(ctx)
 				: null;
 			out = state
-				? applyScenarioAction(state, action, texts, guideCampaign, knownContact)
+				? applyScenarioAction(
+						state,
+						action,
+						texts,
+						guideCampaign,
+						knownContact,
+						confirmToken,
+					)
 				: null;
 			// Согласие из старого сообщения без активного сценария —
 			// начинаем запись заново с актуального вопроса о согласии. Если
@@ -814,6 +875,9 @@ export function createBot({
 
 		// null — кнопка от прошлого шага (устаревшее сообщение), игнорируем
 		if (!out) return;
+		// Любое осмысленное нажатие кнопки сценария — явное действие клиента,
+		// поэтому режим ручного диалога с оператора завершается.
+		if (isScenarioAction(action)) delete ctx.session.operatorMode;
 
 		// Убираем кнопки с нажатого сообщения, чтобы не нажали повторно
 		await ctx
@@ -852,7 +916,7 @@ export function createBot({
 		const from = ctx.from;
 		const chatKey = chatKeyOf(ctx.chatId);
 		const name = [from.first_name, from.last_name].filter(Boolean).join(" ");
-		background.mirrorToOpenLine(chatKey, "send", {
+		const openLineDelivery = background.mirrorToOpenLine(chatKey, "send", {
 			messenger: "telegram",
 			userId: from.id,
 			chatId: ctx.chatId,
@@ -883,6 +947,38 @@ export function createBot({
 				message: { messenger: "telegram", userId: String(from.id), text },
 			});
 
+		// Свободное сообщение вне ожидаемого поля — это обращение к человеку.
+		// Ответ «передал Евгении» отправляем только после подтверждённой
+		// доставки в Открытую линию, а не просто после постановки в фон.
+		const handoffToOperator = async () => {
+			if (ctx.session.operatorMode) return;
+			const delivered = await withTimeout(
+				openLineDelivery,
+				16_000,
+				"передача сообщения оператору",
+			).catch(() => false);
+			if (!delivered) {
+				triageInBackground();
+				return;
+			}
+			ctx.session.operatorMode = true;
+			try {
+				const texts = await getScenarioTexts();
+				await sendTelegramScenarioMessage(ctx.api, ctx.chatId, {
+					text: texts.operator_handoff,
+				});
+				await logBotMessage({
+					messenger: "telegram",
+					userId: ctx.from?.id,
+					direction: "out",
+					source: "scenario",
+					text: texts.operator_handoff,
+				});
+			} catch (error) {
+				console.error("[operator] уведомление не отправлено", error);
+			}
+		};
+
 		// Отзыв согласия на ПДн — раньше любых сценариев: останавливаем
 		// сценарий, отвечаем и оставляем оператору заметку.
 		if (looksLikeConsentRevocation(text)) {
@@ -896,6 +992,10 @@ export function createBot({
 			else triageInBackground();
 			return;
 		}
+
+		// Пока оператор ведёт диалог, автоматический сценарий молчит. Новые
+		// сообщения всё равно уже пересланы в Открытую линию выше.
+		if (ctx.session.operatorMode) return;
 
 		const state = ctx.session.scenario;
 		if (!state) {
@@ -944,7 +1044,7 @@ export function createBot({
 				}
 			}
 
-			triageInBackground();
+			await handoffToOperator();
 			return;
 		}
 
@@ -954,11 +1054,9 @@ export function createBot({
 			: null;
 		const out = await applyScenarioText(state, text, texts, guideCampaign);
 		if (!out) {
-			// Сообщение не подошло ни под один ожидаемый на этом шаге ввод (клиент
-			// пишет что-то своё, а не то, что просит сценарий) — бот здесь не
-			// пытается сам помочь/ответить, только тихо решает, стоит ли передать
-			// его оператору с пометкой (см. triageOffScriptMessage).
-			triageInBackground();
+			// Сообщение не подошло ни под один ожидаемый на этом шаге ввод —
+			// передаём диалог оператору и останавливаем автоматические цепочки.
+			await handoffToOperator();
 			return;
 		}
 

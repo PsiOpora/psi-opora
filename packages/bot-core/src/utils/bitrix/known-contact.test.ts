@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { dbQueryMocks } from "../../../tests/db-queries-mock";
 
 interface CrmLink {
 	contactId: string;
@@ -7,7 +8,10 @@ interface CrmLink {
 
 let crmLink: CrmLink | null = null;
 const getBitrixCrmLink = mock(() => Promise.resolve(crmLink));
-mock.module("@psi-opora/db/queries", () => ({ getBitrixCrmLink }));
+mock.module("@psi-opora/db/queries", () => ({
+	...dbQueryMocks,
+	getBitrixCrmLink,
+}));
 
 let contact: Record<string, unknown> | null = null;
 const bitrixPost = mock((method: string) => {
@@ -223,7 +227,7 @@ describe("resolveKnownContact", () => {
 		});
 
 		expect(known?.name).toBe("Иван");
-		expect(known?.consentGranted).toBeUndefined();
+		expect(known?.consentGranted).toBe(false);
 	});
 
 	test("флажок снят, а дата согласия осталась — согласия нет (отзыв перевешивает дату)", async () => {
@@ -240,7 +244,7 @@ describe("resolveKnownContact", () => {
 		});
 
 		expect(known?.name).toBe("Иван");
-		expect(known?.consentGranted).toBeUndefined();
+		expect(known?.consentGranted).toBe(false);
 		expect(known?.consentAt).toBeUndefined();
 	});
 

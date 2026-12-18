@@ -26,7 +26,8 @@
     "typecheck": "tsc --noEmit --emitDeclarationOnly false"
   },
   "dependencies": {
-    "@psi-opora/storage": "workspace:*",
+    "@aws-sdk/client-s3": "^3.1149.0",
+    "@hatchet-dev/typescript-sdk": "1.37.0",
     "@psi-opora/bitrix-client": "workspace:*",
     "@psi-opora/bot-core": "workspace:*",
     "@psi-opora/config": "workspace:*",
@@ -34,11 +35,11 @@
     "@psi-opora/emails": "workspace:*",
     "@psi-opora/max-userbot": "workspace:*",
     "@psi-opora/rusender-client": "workspace:*",
+    "@psi-opora/storage": "workspace:*",
     "@psi-opora/tg-userbot": "workspace:*",
     "@psi-opora/unisender-client": "workspace:*",
     "@psi-opora/waha": "workspace:*",
-    "@aws-sdk/client-s3": "^3.1149.0",
-    "@hatchet-dev/typescript-sdk": "1.37.0",
+    "basic-ftp": "5.2.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {

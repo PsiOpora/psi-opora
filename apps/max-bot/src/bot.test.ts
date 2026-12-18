@@ -1,6 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import type { Update } from "@maxhub/max-bot-api/types";
 import type { ConsultationSession, StorageAdapter } from "@psi-opora/bot-core";
+import { dbQueryMocks } from "@psi-opora/bot-core/test-mocks";
 
 const saveYandexMetrikaMessengerVisitor = mock(
 	async (..._args: unknown[]) => {},
@@ -11,6 +12,7 @@ const saveYandexMetrikaMessengerVisitor = mock(
 // imported query functions must be available before importing the adapter.
 const getBitrixCrmLink = mock((): Promise<null> => Promise.resolve(null));
 mock.module("@psi-opora/db/queries", () => ({
+	...dbQueryMocks,
 	insertBotMessage: () => Promise.resolve(null),
 	getBitrixCrmLink,
 	getBotTextsRecord: () => Promise.resolve({}),
@@ -184,11 +186,15 @@ describe("MAX-бот: кнопки сценария", () => {
 			});
 
 			if (legacy) {
+				// Без коннектора подтверждения передачи нет.
 				expect(sent).toEqual([]);
-				expect(sessions.get("100")).toEqual({ step: "name", source: "VK" });
+				expect(sessions.get("100")).toEqual({
+					step: "name",
+					source: "VK",
+				});
 			} else {
-				expect(sent).toEqual([t.consult_email_question]);
-				expect(sessions.get("100")?.scenario?.step).toBe("email");
+				expect(sent).toEqual([t.name_question]);
+				expect(sessions.get("100")?.scenario?.step).toBe("name");
 			}
 		},
 	);
@@ -197,6 +203,12 @@ describe("MAX-бот: кнопки сценария", () => {
 		test(`${action}: failed send preserves buttons and permits retry`, async () => {
 			const { bot, edits } = makeBotWithSessions(new Map());
 			await dispatch(bot, botStartedUpdate());
+			if (action === "sc_consult") {
+				// Ветка из меню доступна только после принятия первичного согласия;
+				// legacy-action start_consultation по-прежнему запускает сценарий напрямую.
+				await dispatch(bot, callbackUpdate("consent_agree", 1));
+				edits.length = 0;
+			}
 			const send = bot.api.sendMessageToChat;
 			bot.api.sendMessageToChat = mock(() =>
 				Promise.reject(new Error("send failed")),
@@ -273,7 +285,7 @@ describe("MAX-бот: кнопки сценария", () => {
 
 	test("поиск контакта: общий срок при зависании forwarding", async () => {
 		const background = {
-			mirrorToOpenLine: () => {},
+			mirrorToOpenLine: async () => true,
 			analyze: () => {},
 			waitForOpenLine: () => new Promise<void>(() => {}),
 			drain: async () => {},
@@ -295,7 +307,7 @@ describe("MAX-бот: кнопки сценария", () => {
 
 	test("поиск контакта: общий срок при зависании crm", async () => {
 		const background = {
-			mirrorToOpenLine: () => {},
+			mirrorToOpenLine: async () => true,
 			analyze: () => {},
 			waitForOpenLine: () =>
 				new Promise<void>((resolve) => setTimeout(resolve, 800)),
@@ -341,6 +353,4 @@ describe("MAX-бот: кнопки сценария", () => {
 			new Date(1792497600123),
 		);
 	});
-
-
 });

@@ -7,6 +7,15 @@ export {
 	runCrmBackup,
 } from "./backup";
 export {
+	consentEventsToCsv,
+	consentLogFileName,
+	type ConsentLogFtpConfig,
+	exportConsentLogToFtp,
+	type ExportConsentLogResult,
+	resolveConsentLogFtpConfig,
+	uploadConsentLogToFtp,
+} from "./consent-log-export";
+export {
 	type ConsultationDealUpdateResult,
 	handleConsultationDealUpdate,
 	type SendConsultationRemindersResult,
@@ -39,6 +48,7 @@ export {
 	deliverBroadcast,
 } from "./hatchet/broadcast";
 export { calendarReminders } from "./hatchet/calendar-reminders";
+export { consentLogExport } from "./hatchet/consent-log-export";
 export {
 	type CrmBackupPayload,
 	crmBackup,

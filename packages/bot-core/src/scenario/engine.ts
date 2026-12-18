@@ -7,24 +7,28 @@ import {
 } from "../utils/validation";
 import { hasRecordedConsent, looksLikeConsentRevocation } from "./consent";
 import {
-	categoryQuestion,
+	applicationPhoneQuestion,
+	branchIntroQuestion,
 	consentQuestion,
 	consultEmailQuestion,
 	emailQuestion,
 	entryQuestion,
+	freeGroupSuccessMessage,
 	issueQuestion,
+	openMaterialFollowupMessage,
+	openMaterialMessage,
 	phoneQuestion,
-	stepQuestion,
 	subscribeQuestion,
 	withFields,
-	withName,
 } from "./questions";
 import type { ScenarioTexts } from "./texts";
 import type {
 	KnownContact,
 	ScenarioAction,
 	ScenarioAudience,
+	ScenarioConsentEvent,
 	ScenarioContact,
+	ScenarioFlow,
 	ScenarioIssue,
 	ScenarioLead,
 	ScenarioMessage,
@@ -36,23 +40,23 @@ import type {
  * Движок сценария бота — чистая машина состояний без привязки к мессенджеру.
  * Дерево решений:
  *
- *   старт → выбор:
- *   ├── «Записаться на консультацию» (флоу consult)
- *   │     └── согласие на ПДн → имя → телефон → email → сделка
- *   ├── «Получить гайд» (флоу guide)
- *   │     └── согласие на ПДн → категория (ребёнок / для себя) → тема
- *   │         ветка «ребёнок»: email → гайд → телефон → сделка
- *   │         ветка «для себя»: телефон (или отказ) → вопрос о рассылке
- *   └── кодовое слово кампании (см. startGuideCampaign/GuideCampaignContext)
- *         └── согласие на ПДн → email → гайд → сделка
- *             (без телефона — материал кампании отдаётся только за email)
+ *   старт без метки → согласие на ПДн (если его ещё нет) → главное меню
+ *   ├── «Бесплатная консультация» → подтверждение → только недостающие
+ *   │     имя/телефон/email → сделка → согласие на рекламу
+ *   ├── «Бесплатная группа» → подтверждение → только недостающие данные →
+ *   │     сделка в стадии бесплатной группы → ссылки на сообщества
+ *   ├── «Платная группа» → подтверждение → заявка без обязательной анкеты
+ *   ├── «Книга» / «Гайд месяца» → сразу открытый материал без анкеты
+ *   └── кодовое слово кампании (legacy, см. startGuideCampaign)
+ *         └── согласие на ПДн → email → гайд кампании → сделка
  *
- * Согласие на рекламную рассылку в диалог бота не входит — это отдельный
- * триггер по CRM, когда сделка попадает в стадию «Б/п консультация»
- * (см. packages/bot-core/src/utils/stage-consent.ts и packages/jobs/src/stage-consent.ts).
+ * Согласие на обработку ПДн и согласие на рекламу — разные действия. Первое
+ * нужно только для заявок/сбора данных, второе спрашивается отдельно в конце
+ * завершённой ветки.
  *
  * Адаптеры (grammy для TG, @maxhub для MAX) рендерят ScenarioMessage
- * и исполняют эффекты: track (воронка) и lead (сделка в Bitrix).
+ * и исполняют эффекты: track (воронка), lead/contact (CRM), consentEvents
+ * (журнал согласий).
  *
  * Типы состояния/сообщений — в ./types, построители текстов вопросов — в
  * ./questions; здесь только переходы между шагами.
@@ -71,6 +75,7 @@ export {
 	type ScenarioAction,
 	type ScenarioAudience,
 	type ScenarioButton,
+	type ScenarioConsentEvent,
 	type ScenarioContact,
 	type ScenarioFlow,
 	type ScenarioIssue,
@@ -82,6 +87,25 @@ export {
 } from "./types";
 
 const MAX_ATTEMPTS = 3;
+const PHONE_VALIDATION_ATTEMPTS = 2;
+
+const ACTION_TO_FLOW: Partial<Record<ScenarioAction, ScenarioFlow>> = {
+	sc_consult: "consult",
+	sc_free_group: "free_group",
+	sc_paid_group: "paid_group",
+	sc_guide: "guide",
+	sc_book: "book",
+};
+
+function hashTextVersion(value: string): string {
+	// Маленький стабильный hash редакции текста — не криптография, а версия
+	// формулировки, чтобы в журнале было видно, с чем именно согласился клиент.
+	let hash = 5381;
+	for (let i = 0; i < value.length; i++) {
+		hash = (hash * 33) ^ value.charCodeAt(i);
+	}
+	return (hash >>> 0).toString(36);
+}
 
 function output(
 	state: ScenarioState,
@@ -89,10 +113,27 @@ function output(
 	extra: Partial<
 		Pick<
 			ScenarioOutput,
-			"track" | "lead" | "contact" | "subscribeChoice" | "dropReason"
+			| "track"
+			| "lead"
+			| "contact"
+			| "subscribeChoice"
+			| "dropReason"
+			| "consentEvents"
 		>
 	> = {},
 ): ScenarioOutput {
+	for (const message of messages) {
+		for (const button of message.buttons?.flat() ?? []) {
+			if (button.action === "consent_agree" || button.action === "sc_sub_yes") {
+				const type = button.action === "consent_agree" ? "pdn" : "ads";
+				state.consentTextVersion = `${type}_v1_${hashTextVersion(message.text)}`;
+			}
+			if (button.action === "sc_confirm" && state.flow === "paid_group") {
+				state.confirmToken = crypto.randomUUID();
+				button.confirmToken = state.confirmToken;
+			}
+		}
+	}
 	return {
 		state,
 		messages,
@@ -101,6 +142,17 @@ function output(
 		contact: extra.contact,
 		subscribeChoice: extra.subscribeChoice,
 		dropReason: extra.dropReason,
+		consentEvents: extra.consentEvents,
+	};
+}
+
+function withConsentEvents(
+	result: ScenarioOutput,
+	events: ScenarioConsentEvent[],
+): ScenarioOutput {
+	return {
+		...result,
+		consentEvents: [...(result.consentEvents ?? []), ...events],
 	};
 }
 
@@ -109,12 +161,110 @@ function fresh(state: ScenarioState): ScenarioState {
 	return { ...state, nudged: false };
 }
 
+function clickStep(flow: ScenarioFlow): FunnelStep {
+	switch (flow) {
+		case "consult":
+			return "consult_click";
+		case "free_group":
+			return "free_group_click";
+		case "paid_group":
+			return "paid_group_click";
+		case "book":
+			return "book_click";
+		default:
+			return "guide_click";
+	}
+}
+
+function targetAction(flow: ScenarioFlow): string {
+	switch (flow) {
+		case "consult":
+			return "записаться на бесплатную консультацию";
+		case "free_group":
+			return "присоединиться к бесплатной группе для родителей";
+		case "paid_group":
+			return "записаться на тестовое занятие в платной группе";
+		case "book":
+			return "получить фрагмент книги";
+		default:
+			return "скачать бесплатный гайд месяца";
+	}
+}
+
+function isOpenMaterialFlow(flow: ScenarioFlow | undefined): boolean {
+	return flow === "guide" || flow === "book";
+}
+
+function isApplicationFlow(
+	flow: ScenarioFlow | undefined,
+): flow is "consult" | "free_group" | "paid_group" {
+	return flow === "consult" || flow === "free_group" || flow === "paid_group";
+}
+
+function usableCrmName(name: string | undefined): string | undefined {
+	const value = name?.trim();
+	// «Клиент» — техническое имя, которое бот ставит при первом согласии;
+	// для заявки оно считается отсутствующим и переспрашивается.
+	return value && value.toLowerCase() !== "клиент" ? value : undefined;
+}
+
+function isValidSpecPhone(phone: string | undefined): boolean {
+	if (!phone) return false;
+	const digits = phone.replace(/\D/g, "");
+	return digits.length === 10 || digits.length === 11;
+}
+
+function addStep(track: FunnelStep[], step: FunnelStep): FunnelStep[] {
+	return track.includes(step) ? track : [...track, step];
+}
+
+/** Шаги, которые уже можно считать пройденными по известным/введённым данным. */
+function completedDataTrack(
+	state: ScenarioState,
+	base: FunnelStep[],
+): FunnelStep[] {
+	let track = base;
+	if (state.name) track = addStep(track, "name");
+	if (state.phone) track = addStep(track, "phone");
+	return track;
+}
+
+function consentDeclinedMessage(t: ScenarioTexts): ScenarioMessage {
+	return {
+		text: t.consent_declined,
+		buttons: [
+			[{ label: t.btn_open_guide, url: t.guide_url }],
+			[{ label: t.btn_open_book, url: t.book_url }],
+		],
+	};
+}
+
+function greetingForKnownContact(
+	knownContact: KnownContact | null | undefined,
+): ScenarioMessage[] {
+	const name = usableCrmName(knownContact?.name);
+	return name ? [{ text: `Здравствуйте, ${name}!` }] : [];
+}
+
 /**
- * Начало сценария (/start): приветствие с выбором —
- * записаться на консультацию или получить гайд.
+ * Начало сценария (/start без целевой метки): сначала проверяем согласие,
+ * затем показываем главное меню. Если согласие уже зафиксировано в CRM,
+ * экран с документами не повторяем.
  */
-export function startScenario(t: ScenarioTexts): ScenarioOutput {
-	return output({ step: "entry" }, [entryQuestion(t)], { track: ["start"] });
+export function startScenario(
+	t: ScenarioTexts,
+	knownContact?: KnownContact | null,
+): ScenarioOutput {
+	if (hasRecordedConsent(knownContact)) {
+		return output(
+			{ step: "entry", consentAt: knownContact.consentAt },
+			[entryQuestion(t)],
+			{ track: ["start", "consent"] },
+		);
+	}
+	return output({ step: "consent" }, [consentQuestion(t)], {
+		track: ["start"],
+	});
 }
 
 /** Данные кампании гайда (bot_guide_campaigns), нужные движку сценария. */
@@ -133,11 +283,102 @@ export interface GuideCampaignContext {
 	deliveryMessage: string;
 }
 
+/** Открытый материал выдаётся сразу, без анкеты и обязательного согласия. */
+function deliverOpenMaterial(
+	state: ScenarioState,
+	t: ScenarioTexts,
+	leading: ScenarioMessage[] = [],
+	track: FunnelStep[] = [],
+): ScenarioOutput {
+	const material = state.flow ? openMaterialMessage(state.flow, t) : null;
+	const followup = state.flow
+		? openMaterialFollowupMessage(state.flow, t)
+		: null;
+	const messages = [
+		...leading,
+		...(material ? [material] : []),
+		...(followup ? [followup] : []),
+		subscribeQuestion(t),
+	];
+	return output({ ...fresh(state), step: "subscribe" }, messages, { track });
+}
+
+/**
+ * Вход в целевую ветку: consult/free_group/paid_group/guide/book.
+ * Для открытых материалов согласие и контакты не требуются. Для заявок
+ * сначала проверяется действующее согласие, затем показывается подтверждение
+ * ветки; сами недостающие данные собираются только после явного подтверждения.
+ */
+export function startTargetFlow(
+	flow: ScenarioFlow,
+	t: ScenarioTexts,
+	knownContact?: KnownContact | null,
+	options: {
+		/** Вход по deep-link — добавить короткое целевое приветствие. */
+		deeplink?: boolean;
+		/** Согласие из текущей сессии, если CRM ещё не успела/не должна опрашиваться. */
+		consentAt?: string;
+		phoneSkipped?: boolean;
+		emailSkipped?: boolean;
+	} = {},
+): ScenarioOutput {
+	const click = clickStep(flow);
+	// Целевой /start сам является запуском бота: без этого deep-link входы
+	// выпадали бы из первого шага воронки. При выборе ветки из меню start уже
+	// записан обычным обработчиком, поэтому повторно его не добавляем.
+	const initialTrack: FunnelStep[] = options.deeplink
+		? ["start", click]
+		: [click];
+	const baseState: ScenarioState = {
+		step: "consent",
+		flow,
+		phoneSkipped: options.phoneSkipped,
+		emailSkipped: options.emailSkipped,
+	};
+
+	if (isOpenMaterialFlow(flow)) {
+		return deliverOpenMaterial(baseState, t, [], initialTrack);
+	}
+
+	const sessionConsentAt = knownContact == null ? options.consentAt : undefined;
+	const crmConsent = hasRecordedConsent(knownContact);
+	const leading: ScenarioMessage[] = [];
+	if (crmConsent) leading.push(...greetingForKnownContact(knownContact));
+	else if (options.deeplink) {
+		leading.push({
+			text: withFields(t.deeplink_welcome, { action: targetAction(flow) }),
+		});
+	}
+
+	if (crmConsent || sessionConsentAt) {
+		return proceedAfterConsent(baseState, t, {
+			consentAt: crmConsent ? knownContact.consentAt : sessionConsentAt,
+			knownContact,
+			leading,
+			track: [...initialTrack, "consent"],
+		});
+	}
+
+	return output(baseState, [...leading, consentQuestion(t)], {
+		track: initialTrack,
+	});
+}
+
+/**
+ * Вход в флоу записи на консультацию. Оставлен как отдельная обёртка:
+ * старые кнопки/код адаптеров используют именно её.
+ */
+export function startConsultation(
+	t: ScenarioTexts,
+	knownContact?: KnownContact | null,
+): ScenarioOutput {
+	return startTargetFlow("consult", t, knownContact);
+}
+
 /**
  * Вход по кодовому слову кампании (см. bot_guide_campaigns): минуя обычный
- * выбор категории/темы, сразу (опционально приветствие →) согласие на ПДн →
- * email → выдача гайда кампании → телефон (см. ветвление по campaignId в
- * applyScenarioAction/applyScenarioText ниже).
+ * открытый гайд месяца, ведёт legacy-цепочку кампании — согласие на ПДн →
+ * email → выдача гайда кампании → сделка.
  */
 export function startGuideCampaign(
 	campaign: GuideCampaignContext,
@@ -165,30 +406,8 @@ export function startGuideCampaign(
 }
 
 /**
- * Вход в флоу записи на консультацию: согласие на обработку ПДн.
- * Используется и для кнопки «Записаться» из сообщений старого бота.
- * knownContact с отметкой о согласии (hasRecordedConsent) — экран согласия
- * пропускается, сразу анкета (или заявка, если имя и телефон уже известны).
- */
-export function startConsultation(
-	t: ScenarioTexts,
-	knownContact?: KnownContact | null,
-): ScenarioOutput {
-	const state: ScenarioState = { step: "consent", flow: "consult" };
-	if (hasRecordedConsent(knownContact)) {
-		return proceedAfterConsent(state, t, {
-			consentAt: knownContact.consentAt,
-			knownContact,
-			track: ["consult_click", "consent"],
-		});
-	}
-	return output(state, [consentQuestion(t)], { track: ["consult_click"] });
-}
-
-/**
  * Переход с шага согласия дальше: и по кнопке «Согласен(а)», и когда экран
  * согласия пропущен, потому что оно уже отмечено в CRM (hasRecordedConsent).
- * state — состояние на шаге "consent" (flow/campaignId уже выбраны).
  * Шаг воронки "consent" засчитывается в обоих случаях — иначе распознанные
  * клиенты выглядели бы в дашборде как отвалившиеся на согласии.
  */
@@ -209,8 +428,7 @@ function proceedAfterConsent(
 	const { consentAt, campaign, knownContact, leading = [], track } = options;
 
 	// Вход по кодовому слову кампании — тема уже известна, category/issue
-	// не спрашиваем, сразу переходим к email (ветка «ребёнок»: email →
-	// гайд → телефон → done, см. submitGuidePhone).
+	// не спрашиваем, сразу переходим к email.
 	if (state.campaignId) {
 		return output(
 			{ ...fresh(state), step: "email", consentAt, audience: "child" },
@@ -221,45 +439,160 @@ function proceedAfterConsent(
 			{ track },
 		);
 	}
-	if (state.flow === "guide") {
+
+	// Согласие было первым экраном входа без метки — после него показываем
+	// главное меню, а не навязываем одну из веток.
+	if (!state.flow) {
 		return output(
-			{ ...fresh(state), step: "category", consentAt },
-			[...leading, categoryQuestion(t)],
-			{ track },
+			{ ...fresh(state), step: "entry", consentAt },
+			[...leading, entryQuestion(t)],
+			{
+				track,
+			},
 		);
 	}
 
-	// Клиент уже есть в CRM (найден по мессенджеру, см. resolveKnownContact) —
-	// не переспрашиваем то, что там уже заполнено; чего не хватает, спрашиваем
-	// как обычно дальше по цепочке (см. правки для этого же случая в шагах
-	// "name"/"phone" ниже — телефон/email могут стать известны только здесь,
-	// но понадобиться на следующих шагах).
-	const prefilled: ScenarioState = {
-		...fresh(state),
-		consentAt,
-		...(knownContact?.name ? { name: knownContact.name } : {}),
-		...(knownContact?.phone ? { phone: knownContact.phone } : {}),
-		...(knownContact?.email ? { email: knownContact.email } : {}),
-	};
-
-	if (prefilled.name && prefilled.phone) {
-		return submitConsultLead(prefilled, prefilled.email, t, leading, track);
-	}
-	if (prefilled.name) {
-		return output(
-			{ ...prefilled, step: "phone" },
-			[
-				...leading,
-				{ text: withName(t.consult_phone_question, prefilled.name) },
-			],
-			{ track },
+	if (isOpenMaterialFlow(state.flow)) {
+		return deliverOpenMaterial(
+			{ ...fresh(state), consentAt },
+			t,
+			leading,
+			track,
 		);
 	}
-	return output(
-		{ ...prefilled, step: "name" },
-		[...leading, { text: t.name_question }],
-		{ track },
+
+	// Заявки начинаются с явного подтверждения выбранной ветки. Известные
+	// контактные данные здесь только переносим в состояние — спрашивать их
+	// повторно не будем на следующем шаге.
+	const prefilled = mergeKnownContact(
+		{ ...fresh(state), consentAt },
+		knownContact,
 	);
+	const intro = branchIntroQuestion(state.flow, t);
+	if (!intro) {
+		return output(
+			{ ...prefilled, step: "entry" },
+			[...leading, entryQuestion(t)],
+			{ track },
+		);
+	}
+	return output({ ...prefilled, step: "confirm" }, [...leading, intro], {
+		track,
+	});
+}
+
+function mergeKnownContact(
+	state: ScenarioState,
+	knownContact?: KnownContact | null,
+): ScenarioState {
+	const name = usableCrmName(knownContact?.name);
+	const phone = isValidSpecPhone(knownContact?.phone)
+		? knownContact?.phone?.trim()
+		: undefined;
+	const email =
+		knownContact?.email && isValidEmail(knownContact.email)
+			? knownContact.email
+			: undefined;
+	return {
+		...state,
+		...(state.name ? {} : name ? { name } : {}),
+		...(state.phone ? {} : phone ? { phone } : {}),
+		...(state.email ? {} : email ? { email } : {}),
+	};
+}
+
+/**
+ * Продолжение заявки после подтверждения ветки или после введённого поля.
+ * Задаём только первый недостающий вопрос; уже известные/пропущенные поля
+ * повторно не запрашиваются.
+ */
+function continueApplication(
+	state: ScenarioState,
+	t: ScenarioTexts,
+	options: {
+		leading?: ScenarioMessage[];
+		track?: FunnelStep[];
+		contact?: ScenarioContact;
+		dropReason?: ScenarioOutput["dropReason"];
+	} = {},
+): ScenarioOutput {
+	const { leading = [], track = [], contact, dropReason } = options;
+	const next = fresh(state);
+
+	if (!isApplicationFlow(next.flow)) {
+		return output({ ...next, step: "entry" }, [...leading, entryQuestion(t)], {
+			track,
+			contact,
+			dropReason,
+		});
+	}
+
+	if (next.flow !== "paid_group" && !usableCrmName(next.name)) {
+		return output(
+			{ ...next, step: "name" },
+			[...leading, { text: t.name_question }],
+			{ track, contact, dropReason },
+		);
+	}
+
+	if (next.flow !== "paid_group" && !next.phone && !next.phoneSkipped) {
+		const dataTrack = completedDataTrack(next, track);
+		return output(
+			{ ...next, step: "phone" },
+			[...leading, applicationPhoneQuestion(next.flow, t)],
+			{ track: dataTrack, contact, dropReason },
+		);
+	}
+
+	if (next.flow !== "paid_group" && !next.email && !next.emailSkipped) {
+		const dataTrack = completedDataTrack(next, track);
+		return output(
+			{ ...next, step: "email" },
+			[...leading, consultEmailQuestion(t)],
+			{ track: dataTrack, contact, dropReason },
+		);
+	}
+
+	return submitApplicationLead(next, t, leading, track, contact, dropReason);
+}
+
+/** Финал заявки: сделка + отдельный вопрос о рекламных сообщениях. */
+function submitApplicationLead(
+	state: ScenarioState,
+	t: ScenarioTexts,
+	precedingMessages: ScenarioMessage[] = [],
+	track: FunnelStep[] = [],
+	contact?: ScenarioContact,
+	dropReason?: ScenarioOutput["dropReason"],
+): ScenarioOutput {
+	const lead: ScenarioLead = {
+		flow: state.flow ?? "consult",
+		phone: state.phone ?? "",
+		email: state.email,
+		name: usableCrmName(state.name),
+		consentAt: state.consentAt,
+	};
+	const messages: ScenarioMessage[] = [...precedingMessages];
+	if (state.flow === "free_group") {
+		messages.push(freeGroupSuccessMessage(t));
+	} else if (state.flow === "paid_group") {
+		messages.push(
+			{ text: t.paid_group_success },
+			{ text: t.book_fragment_after_application },
+		);
+	} else {
+		messages.push(
+			{ text: t.consult_success },
+			{ text: t.book_fragment_after_application },
+		);
+	}
+	messages.push(subscribeQuestion(t));
+	return output({ ...state, step: "subscribe" }, messages, {
+		lead,
+		track: completedDataTrack(state, track),
+		contact,
+		dropReason,
+	});
 }
 
 function askForPhone(
@@ -276,7 +609,7 @@ function askForPhone(
 	);
 }
 
-/** Телефон получен в флоу гайда: сделка + финал или вопрос о рассылке. */
+/** Телефон получен в legacy-флоу гайда: сделка + вопрос о рассылке. */
 function submitGuidePhone(
 	state: ScenarioState,
 	phone: string,
@@ -291,31 +624,22 @@ function submitGuidePhone(
 		campaignId: state.campaignId,
 		consentAt: state.consentAt,
 	};
-
-	if (state.audience === "self") {
-		return output(
-			{ ...fresh(state), step: "subscribe" },
-			[subscribeQuestion(t)],
-			{ track: ["phone"], lead },
-		);
-	}
-
-	return output({ ...state, step: "done" }, [{ text: t.phone_thanks }], {
-		track: ["phone"],
-		lead,
-	});
+	return output(
+		{ ...fresh(state), step: "subscribe", phone },
+		[subscribeQuestion(t)],
+		{ track: ["phone"], lead },
+	);
 }
 
 /**
  * Email получен в кампании по кодовому слову: сразу сделка + выдача гайда,
- * без вопроса о телефоне — в отличие от обычной ветки «Получить гайд»,
- * материал кампании отдаётся только за email (см. исходное ТЗ — «бот
- * выдачи материала»: согласие → email → материал, без сбора телефона).
+ * без вопроса о телефоне — материал кампании отдаётся только за email.
  */
 function submitCampaignGuide(
 	state: ScenarioState,
 	email: string,
 	campaign: GuideCampaignContext,
+	t: ScenarioTexts,
 ): ScenarioOutput {
 	const lead: ScenarioLead = {
 		flow: "guide",
@@ -327,27 +651,22 @@ function submitCampaignGuide(
 		consentAt: state.consentAt,
 	};
 	return output(
-		{ ...state, email, step: "done" },
+		{ ...state, email, step: "subscribe" },
 		[
 			{
 				text: campaign.deliveryMessage,
 				guide: true,
 				guideId: campaign.guideId ?? undefined,
 			},
+			subscribeQuestion(t),
 		],
 		{ track: ["email"], lead },
 	);
 }
 
 /**
- * Отказ от телефона (кнопкой или после исчерпанных попыток) в флоу гайда.
- * Ветка «для себя» всё равно получает вопрос о рассылке — контакта может
- * не быть, но интерес к каналу бота остаётся; ветка «ребёнок» просто
- * завершает сценарий (лид-магнит уже отправлен на email).
- *
- * reason — "skipped" (нажал «Пропустить») или "invalid_exhausted" (3 раза
- * прислал нераспознанный номер) — обе ветки фиксируются в воронке как отказ
- * от телефона на шаге phone, см. дашборд "Причины отвала".
+ * Отказ от телефона в legacy-флоу гайда. reason — "skipped" или
+ * "invalid_exhausted"; обе ветки фиксируются в воронке как отказ на шаге phone.
  */
 function declinePhone(
 	state: ScenarioState,
@@ -367,25 +686,14 @@ function declinePhone(
 	});
 }
 
-/** Финал флоу консультации: сделка с именем и (опционально) email. */
-function submitConsultLead(
-	state: ScenarioState,
-	email: string | undefined,
-	t: ScenarioTexts,
-	precedingMessages: ScenarioMessage[] = [],
-	track: FunnelStep[] = [],
-): ScenarioOutput {
-	const lead: ScenarioLead = {
-		flow: "consult",
-		phone: state.phone ?? "",
-		email,
-		name: state.name,
-		consentAt: state.consentAt,
-	};
-	return output(
-		{ ...state, email, step: "done" },
-		[...precedingMessages, { text: withName(t.consult_success, state.name) }],
-		{ lead, track },
+/** Явный свободный вопрос не подменяем значением ожидаемого поля. */
+function looksLikeFreeformQuestion(text: string): boolean {
+	const value = text.trim().toLowerCase();
+	return (
+		value.includes("?") ||
+		/^(а\s+)?(как|что|когда|где|куда|почему|зачем|сколько|можно|кто|какой|какие|есть ли)(?=\s|$|\p{P})/u.test(
+			value,
+		)
 	);
 }
 
@@ -399,51 +707,83 @@ export function applyScenarioAction(
 	t: ScenarioTexts,
 	campaign?: GuideCampaignContext | null,
 	/** Клиент, уже найденный в CRM по мессенджеру (см.
-	 * utils/bitrix/known-contact.ts) — нужен на шаге "entry" (пропуск экрана
-	 * согласия, если оно уже отмечено в карточке) и на шаге "consent" флоу
-	 * консультации (не переспрашивать известные имя/телефон/email). Когда
-	 * адаптеру его искать — см. needsKnownContact. */
+	 * utils/bitrix/known-contact.ts) — нужен для пропуска экрана согласия и
+	 * минимизации повторного сбора данных. Когда адаптеру его искать — см.
+	 * needsKnownContact. */
 	knownContact?: KnownContact | null,
+	confirmToken?: string,
 ): ScenarioOutput | null {
+	if (state.pendingApplication) return null;
+	// Возврат в меню и смена целевой ветки — явные действия клиента, поэтому
+	// разрешены из конечных/промежуточных экранов и являются также явным
+	// выходом из режима оператора (адаптер сбрасывает operatorMode).
+	if (action === "sc_main_menu") {
+		return output(
+			{
+				step: "entry",
+				consentAt: state.consentAt,
+				phoneSkipped: state.phoneSkipped,
+				emailSkipped: state.emailSkipped,
+			},
+			[entryQuestion(t)],
+		);
+	}
+
+	const branchFlow = ACTION_TO_FLOW[action];
+	if (
+		branchFlow &&
+		(state.step === "entry" ||
+			state.step === "subscribe" ||
+			state.step === "done")
+	) {
+		return startTargetFlow(branchFlow, t, knownContact, {
+			consentAt: state.consentAt,
+			phoneSkipped: state.phoneSkipped,
+			emailSkipped: state.emailSkipped,
+		});
+	}
+
 	switch (state.step) {
-		case "entry": {
-			if (action === "sc_consult") return startConsultation(t, knownContact);
-			if (action === "sc_guide") {
-				const next: ScenarioState = {
-					...fresh(state),
-					step: "consent",
-					flow: "guide",
+		case "consent": {
+			if (action === "consent_agree") {
+				const consentAt = new Date().toISOString();
+				const result = proceedAfterConsent(state, t, {
+					consentAt,
+					campaign,
+					knownContact,
+					track: ["consent"],
+				});
+				// Согласие — самостоятельное юридическое действие: контакт с
+				// галочкой/датой создаётся сразу, даже если дальше клиент не
+				// завершит заявку. Если ветка позже создаст сделку, контакт будет
+				// дополнен, а не продублирован (см. createBitrixContact).
+				const withContact: ScenarioOutput = {
+					...result,
+					contact: result.contact ?? { consentAt },
 				};
-				if (hasRecordedConsent(knownContact)) {
-					return proceedAfterConsent(next, t, {
-						consentAt: knownContact.consentAt,
-						track: ["guide_click", "consent"],
-					});
-				}
-				return output(next, [consentQuestion(t)], {
-					track: ["guide_click"],
+				return withConsentEvents(withContact, [
+					{ type: "pdn", action: "granted", at: consentAt },
+				]);
+			}
+			if (action === "consent_decline") {
+				const at = new Date().toISOString();
+				return output({ ...state, step: "done" }, [consentDeclinedMessage(t)], {
+					dropReason: { step: "consent", reason: "declined" },
+					consentEvents: [{ type: "pdn", action: "declined", at }],
 				});
 			}
 			return null;
 		}
 
-		case "consent": {
-			if (action === "consent_agree") {
-				return proceedAfterConsent(state, t, {
-					consentAt: new Date().toISOString(),
-					campaign,
-					knownContact,
-					track: ["consent"],
-				});
-			}
-			if (action === "consent_decline") {
-				return output(
-					{ ...state, step: "done" },
-					[{ text: t.consent_declined }],
-					{ dropReason: { step: "consent", reason: "declined" } },
-				);
-			}
-			return null;
+		case "confirm": {
+			if (action !== "sc_confirm") return null;
+			if (
+				state.flow === "paid_group"
+					? !confirmToken || confirmToken !== state.confirmToken
+					: confirmToken
+			)
+				return null;
+			return continueApplication(mergeKnownContact(state, knownContact), t);
 		}
 
 		case "category": {
@@ -482,14 +822,15 @@ export function applyScenarioAction(
 
 		case "email": {
 			if (action !== "sc_skip_email") return null;
-			if (state.flow === "consult")
-				return submitConsultLead(state, undefined, t);
-			// Кампания требует email — кнопки пропуска в её вопросе нет (см.
-			// questions.ts: campaign.emailQuestion шлётся без buttons), сюда
-			// дойти нельзя, но не обходим правило «материал только за email».
+			if (state.flow === "consult" || state.flow === "free_group") {
+				return continueApplication({ ...state, emailSkipped: true }, t, {
+					dropReason: { step: "email", reason: "email_skipped" },
+				});
+			}
+			// Кампания требует email — кнопки пропуска в её вопросе нет, сюда
+			// дойти нельзя, но правило «материал только за email» не обходим.
 			if (state.campaignId) return askForPhone(state, t);
-			// Email не оставил — гайд всё равно выдаём прямо в чат (иначе
-			// клиент остаётся вообще без материала, см. lead_magnet_no_email).
+			// Email не оставил — legacy-гайд всё равно выдаём прямо в чат.
 			return askForPhone(
 				state,
 				t,
@@ -499,23 +840,37 @@ export function applyScenarioAction(
 		}
 
 		case "phone": {
-			if (action !== "sc_skip_phone" || state.flow === "consult") return null;
+			if (action !== "sc_skip_phone") return null;
+			if (state.flow === "consult" || state.flow === "free_group") {
+				return continueApplication({ ...state, phoneSkipped: true }, t, {
+					dropReason: { step: "phone", reason: "phone_skipped" },
+				});
+			}
 			return declinePhone(state, t);
 		}
 
 		case "subscribe": {
 			if (action !== "sc_sub_yes" && action !== "sc_sub_no") return null;
+			const at = new Date().toISOString();
 			if (action === "sc_sub_yes") {
 				return output(
 					{ ...state, step: "done" },
 					[{ text: t.subscribe_yes_reply }],
-					{ track: ["subscribe"], subscribeChoice: "yes" },
+					{
+						track: ["marketing_consent", "subscribe"],
+						subscribeChoice: "yes",
+						consentEvents: [{ type: "ads", action: "granted", at }],
+					},
 				);
 			}
 			return output(
 				{ ...state, step: "done" },
 				[{ text: t.subscribe_no_reply }],
-				{ subscribeChoice: "no" },
+				{
+					track: ["marketing_consent"],
+					subscribeChoice: "no",
+					consentEvents: [{ type: "ads", action: "declined", at }],
+				},
 			);
 		}
 
@@ -526,7 +881,8 @@ export function applyScenarioAction(
 
 /**
  * Текстовое сообщение пользователя. Возвращает null, если сценарий
- * завершён — текст не относится к боту (например, диалог с оператором).
+ * завершён или сообщение не является ожидаемым полем — тогда адаптер
+ * передаёт диалог оператору, а не пытается отвечать автоматически.
  *
  * campaign — данные кампании при state.campaignId (адаптер подгружает их
  * заново на каждый вызов, т.к. движок остаётся чистой функцией состояния и
@@ -549,20 +905,26 @@ export async function applyScenarioText(
 				? { ...output(state, []), consentRevoked: true }
 				: null;
 		}
+		const at = new Date().toISOString();
 		const stopped: ScenarioState = {
 			...state,
 			step: "done",
 			consentRevoked: true,
+			pendingApplication: undefined,
 			consentAt: undefined,
 		};
-		const funnelStep =
+		const funnelStep: FunnelStep | null =
 			state.step === "done"
 				? null
 				: state.step === "entry"
 					? "start"
-					: state.step;
+					: state.step === "confirm"
+						? "consent"
+						: state.step;
 		return {
-			...output(stopped, [{ text: t.consent_revoked }]),
+			...output(stopped, [{ text: t.consent_revoked }], {
+				consentEvents: [{ type: "pdn", action: "revoked", at }],
+			}),
 			consentRevoked: true,
 			dropReason: funnelStep
 				? { step: funnelStep, reason: "consent_revoked" }
@@ -570,39 +932,37 @@ export async function applyScenarioText(
 		};
 	}
 
+	if (state.pendingApplication) {
+		if (!/^повторить$/i.test(text.trim())) return null;
+		return submitApplicationLead(
+			{ ...state, pendingApplication: undefined },
+			t,
+		);
+	}
+	// Вопрос своими словами не должен попасть в имя/телефон/email как значение
+	// поля — такой диалог передаётся оператору на уровне адаптера.
+	if (
+		(state.step === "name" ||
+			state.step === "phone" ||
+			state.step === "email") &&
+		looksLikeFreeformQuestion(text)
+	) {
+		return null;
+	}
+
 	switch (state.step) {
 		case "name": {
 			// Клиент иногда присылает на этот вопрос сразу весь блок контактов
 			// (имя, телефон, email) одним сообщением — LLM пытается разложить
-			// его на поля; если это не удалось (нет ключа, ошибка, распознать
-			// не получилось), ведём себя как раньше — весь текст = имя.
-			// state.phone/state.email здесь могут быть уже известны из CRM
-			// (подставлены в proceedAfterConsent, см. resolveKnownContact) — тогда
-			// повторно их не спрашиваем.
+			// его на поля; если это не удалось, весь текст считаем именем.
 			const extracted = await extractContactInfo(text);
 			if (!extracted) {
-				if (state.phone && state.email) {
-					return submitConsultLead(
-						{ ...fresh(state), name: text },
-						state.email,
-						t,
-					);
-				}
-				if (state.phone) {
-					return output(
-						{ ...fresh(state), step: "email", name: text },
-						[consultEmailQuestion(t)],
-						{ track: ["name"] },
-					);
-				}
-				return output(
-					{ ...fresh(state), step: "phone", name: text },
-					[{ text: withName(t.consult_phone_question, text) }],
-					{ track: ["name"] },
-				);
+				return continueApplication({ ...state, name: text.trim() }, t, {
+					track: ["name"],
+				});
 			}
 
-			const { name } = extracted;
+			const name = extracted.name || text.trim();
 			const phone =
 				(extracted.phone && hasPhoneNumber(extracted.phone)
 					? extracted.phone.trim()
@@ -611,55 +971,45 @@ export async function applyScenarioText(
 				(extracted.email && isValidEmail(extracted.email)
 					? extracted.email
 					: undefined) ?? state.email;
-
-			if (phone && email) {
-				return submitConsultLead({ ...fresh(state), name, phone }, email, t, [
-					{
-						text: withFields(t.consult_extracted_name_phone_email, {
+			const next = {
+				...state,
+				name,
+				...(phone ? { phone } : {}),
+				...(email ? { email } : {}),
+			};
+			const track: FunnelStep[] = ["name"];
+			if (phone) track.push("phone");
+			const confirmation = phone
+				? email
+					? withFields(t.consult_extracted_name_phone_email, {
 							name,
 							phone,
 							email,
-						}),
-					},
-				]);
-			}
-
-			if (phone) {
-				return output(
-					{ ...fresh(state), step: "email", name, phone },
-					[
-						{
-							text: withFields(t.consult_extracted_name_phone, {
-								name,
-								phone,
-							}),
-						},
-						consultEmailQuestion(t),
-					],
-					{ track: ["name", "phone"] },
-				);
-			}
-
-			return output(
-				{ ...fresh(state), step: "phone", name },
-				[{ text: withName(t.consult_phone_question, name) }],
-				{ track: ["name"] },
-			);
+						})
+					: withFields(t.consult_extracted_name_phone, { name, phone })
+				: undefined;
+			return continueApplication(next, t, {
+				leading: confirmation ? [{ text: confirmation }] : [],
+				track,
+			});
 		}
 
 		case "email": {
-			if (state.flow === "consult") {
+			if (state.flow === "consult" || state.flow === "free_group") {
 				if (isValidEmail(text)) {
-					return submitConsultLead(state, text, t);
+					return continueApplication({ ...state, email: text.trim() }, t, {
+						track: ["email"],
+					});
 				}
 				const attempts = (state.emailAttempts ?? 0) + 1;
 				if (attempts >= MAX_ATTEMPTS) {
-					// Продолжаем без email — уточним при звонке
-					return submitConsultLead(
-						{ ...state, emailAttempts: attempts },
-						undefined,
+					return continueApplication(
+						{ ...state, emailAttempts: attempts, emailSkipped: true },
 						t,
-						[{ text: t.consult_email_invalid_final }],
+						{
+							leading: [{ text: t.consult_email_invalid_final }],
+							dropReason: { step: "email", reason: "email_invalid" },
+						},
 					);
 				}
 				return output({ ...state, emailAttempts: attempts }, [
@@ -669,20 +1019,20 @@ export async function applyScenarioText(
 
 			if (isValidEmail(text)) {
 				if (state.campaignId && campaign) {
-					return submitCampaignGuide(state, text, campaign);
+					return submitCampaignGuide(state, text.trim(), campaign, t);
 				}
 				return askForPhone(
-					{ ...state, email: text },
+					{ ...state, email: text.trim() },
 					t,
 					[{ text: t.lead_magnet, guide: true }],
 					["email"],
-					{ email: text, consentAt: state.consentAt },
+					{ email: text.trim(), consentAt: state.consentAt },
 				);
 			}
 			const attempts = (state.emailAttempts ?? 0) + 1;
 			if (attempts >= MAX_ATTEMPTS) {
 				// Кампания отдаёт материал только за email — без него дальше идти
-				// некуда (в отличие от обычного гайда, телефон здесь не спрашиваем).
+				// некуда (в отличие от legacy-гайда, телефон здесь не спрашиваем).
 				if (state.campaignId) {
 					return output(
 						{ ...state, emailAttempts: attempts, step: "done" },
@@ -705,58 +1055,37 @@ export async function applyScenarioText(
 		}
 
 		case "phone": {
-			const parsedPhone = parsePhoneNumber(text);
-			if (parsedPhone && parsedPhone.replace(/\D/g, "").length <= 15) {
-				const phone = text.trim();
-				if (state.flow === "consult") {
-					// Email уже известен из CRM (см. prefilled в proceedAfterConsent) —
-					// сразу отправляем заявку, а не спрашиваем его ещё раз.
-					if (state.email) {
-						return submitConsultLead(
-							{ ...fresh(state), phone },
-							state.email,
-							t,
-						);
-					}
-					return output(
-						{ ...fresh(state), step: "email", phone },
-						[consultEmailQuestion(t)],
+			if (state.flow === "consult" || state.flow === "free_group") {
+				const digits = text.replace(/\D/g, "");
+				const valid = digits.length === 10 || digits.length === 11;
+				const attempts = valid
+					? (state.phoneAttempts ?? 0)
+					: (state.phoneAttempts ?? 0) + 1;
+				// По ТЗ проверку запускаем не более двух раз: после второй
+				// невалидной попытки не блокируем сценарий и идём дальше.
+				if (valid || attempts >= PHONE_VALIDATION_ATTEMPTS) {
+					return continueApplication(
+						{ ...state, phoneAttempts: attempts, phone: text.trim() },
+						t,
 						{ track: ["phone"] },
 					);
 				}
-				return submitGuidePhone(state, phone, t);
+				return output({ ...state, phoneAttempts: attempts }, [
+					{ text: t.phone_invalid },
+				]);
+			}
+
+			const parsedPhone = parsePhoneNumber(text);
+			if (parsedPhone && parsedPhone.replace(/\D/g, "").length <= 15) {
+				return submitGuidePhone(state, text.trim(), t);
 			}
 			const attempts = (state.phoneAttempts ?? 0) + 1;
 			if (attempts >= MAX_ATTEMPTS) {
-				if (state.flow === "consult") {
-					// Три невалидных попытки — заявку так и не создали (в отличие от
-					// email, без телефона звонить/писать клиенту нечем).
-					return output(
-						{ ...state, step: "done" },
-						[{ text: t.consult_phone_invalid_final }],
-						{ dropReason: { step: "phone", reason: "phone_invalid" } },
-					);
-				}
 				return declinePhone(state, t, "invalid_exhausted");
 			}
 			return output({ ...state, phoneAttempts: attempts }, [
 				{ text: t.phone_invalid },
 			]);
-		}
-
-		// На шагах с кнопками мягко повторяем вопрос, но только один раз:
-		// дальше пользователь, возможно, переписывается с оператором —
-		// не встреваем в чужой диалог
-		case "entry":
-		case "consent":
-		case "category":
-		case "issue":
-		case "subscribe": {
-			if (state.nudged) return null;
-			const question = stepQuestion(state, t);
-			return question
-				? output({ ...state, nudged: true }, [question])
-				: null;
 		}
 
 		default:
@@ -768,7 +1097,15 @@ export async function applyScenarioText(
 export function actionLabel(action: ScenarioAction, t: ScenarioTexts): string {
 	const labels: Record<ScenarioAction, string> = {
 		sc_consult: t.btn_consult,
+		sc_free_group: t.btn_free_group,
+		sc_paid_group: t.btn_paid_group,
 		sc_guide: t.btn_guide,
+		sc_book: t.btn_open_book,
+		sc_confirm:
+			t.btn_confirm_consult ||
+			t.btn_join_free_group ||
+			t.btn_confirm_paid_group,
+		sc_main_menu: t.btn_main_menu,
 		consent_agree: t.btn_consent_agree,
 		consent_decline: t.btn_consent_decline,
 		sc_child: t.btn_child,
@@ -786,9 +1123,7 @@ export function actionLabel(action: ScenarioAction, t: ScenarioTexts): string {
 
 /**
  * Комментарий к сделке для менеджера — что выбрал пользователь.
- * campaignTitle — тема кампании, если заявка пришла по кодовому слову
- * (см. GuideCampaignContext.title); в остальном лид не отличить от обычной
- * ветки «Получить гайд».
+ * campaignTitle — тема кампании, если заявка пришла по кодовому слову.
  */
 export function describeLead(
 	lead: ScenarioLead,
@@ -798,8 +1133,20 @@ export function describeLead(
 	if (lead.flow === "consult") {
 		return `Заявка: ${t.btn_consult}`;
 	}
+	if (lead.flow === "free_group") {
+		return `Заявка: ${t.btn_free_group}`;
+	}
+	if (lead.flow === "paid_group") {
+		return `Заявка: ${t.btn_paid_group}`;
+	}
+	if (lead.flow === "book") {
+		return "Интерес: книга «Тело берёт своё»";
+	}
 	if (campaignTitle) {
 		return `Заявка: гайд по кодовому слову «${campaignTitle}»`;
+	}
+	if (!lead.audience && !lead.issue) {
+		return `Интерес: ${t.btn_guide}`;
 	}
 	const audience = lead.audience === "child" ? t.btn_child : t.btn_self;
 	const issue =

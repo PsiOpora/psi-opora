@@ -3,10 +3,9 @@ import { hasRecordedConsent, needsKnownContact } from "./consent";
 import {
 	applyScenarioAction,
 	type GuideCampaignContext,
-	startConsultation,
 	startGuideCampaign,
 	startScenario,
-	withName,
+	startTargetFlow,
 } from "./engine";
 import { DEFAULT_SCENARIO_TEXTS as t } from "./texts";
 
@@ -43,102 +42,100 @@ describe("hasRecordedConsent", () => {
 });
 
 describe("needsKnownContact", () => {
-	test("выбор на старте ведёт к экрану согласия — ищем клиента заранее", () => {
+	test("перед заявками ищем клиента заранее", () => {
 		expect(needsKnownContact({ step: "entry" }, "sc_consult")).toBe(true);
-		expect(needsKnownContact({ step: "entry" }, "sc_guide")).toBe(true);
+		expect(needsKnownContact({ step: "entry" }, "sc_free_group")).toBe(true);
+		expect(needsKnownContact({ step: "entry" }, "sc_paid_group")).toBe(true);
+		expect(needsKnownContact({ step: "done" }, "sc_consult")).toBe(true);
 	});
 
-	test("согласие в флоу консультации — ищем для подстановки данных", () => {
+	test("открытые материалы не требуют похода в CRM", () => {
+		expect(needsKnownContact({ step: "entry" }, "sc_guide")).toBe(false);
+		expect(needsKnownContact({ step: "entry" }, "sc_book")).toBe(false);
+	});
+
+	test("подтверждение заявки и кнопка согласия используют CRM-подстановку", () => {
+		expect(
+			needsKnownContact({ step: "confirm", flow: "consult" }, "sc_confirm"),
+		).toBe(true);
 		expect(
 			needsKnownContact({ step: "consent", flow: "consult" }, "consent_agree"),
 		).toBe(true);
 	});
 
-	test("на остальных шагах в CRM не ходим", () => {
+	test("на остальных действиях в CRM не ходим", () => {
 		expect(needsKnownContact(undefined, "consent_agree")).toBe(false);
-		expect(
-			needsKnownContact({ step: "consent", flow: "guide" }, "consent_agree"),
-		).toBe(false);
 		expect(
 			needsKnownContact(
 				{ step: "consent", flow: "consult" },
 				"consent_decline",
 			),
 		).toBe(false);
-		expect(needsKnownContact({ step: "category" }, "sc_child")).toBe(false);
+		expect(needsKnownContact({ step: "subscribe" }, "sc_sub_yes")).toBe(false);
 	});
 });
 
 describe("согласие уже отмечено в CRM — экран согласия не показываем", () => {
-	test("консультация: известны имя и телефон — заявка уходит сразу", () => {
-		const out = startConsultation(t, {
+	test("консультация начинается с явного подтверждения даже при полных данных", () => {
+		const known = {
 			name: "Иван",
 			phone: "+79991234567",
 			email: "ivan@example.com",
 			consentGranted: true,
 			consentAt: CONSENT_AT,
-		});
-		expect(out.state.step).toBe("done");
-		expect(out.lead).toEqual({
+		};
+		const start = startTargetFlow("consult", t, known);
+		expect(start.state.step).toBe("confirm");
+		expect(start.lead).toBeUndefined();
+		expect(start.track).toEqual(["consult_click", "consent"]);
+
+		const out = applyScenarioAction(start.state, "sc_confirm", t, null, known);
+		expect(out?.state.step).toBe("subscribe");
+		expect(out?.lead).toEqual({
 			flow: "consult",
 			phone: "+79991234567",
 			email: "ivan@example.com",
 			name: "Иван",
 			consentAt: CONSENT_AT,
 		});
-		expect(out.messages.map((m) => m.text)).toEqual([
-			withName(t.consult_success, "Иван"),
-		]);
-		expect(out.track).toEqual(["consult_click", "consent"]);
 	});
 
-	test("консультация: известно только имя — сразу вопрос о телефоне", () => {
-		const out = startConsultation(t, { name: "Мария", consentGranted: true });
-		expect(out.state.step).toBe("phone");
-		expect(out.state.name).toBe("Мария");
-		// Даты согласия в карточке нет — свою не выдумываем.
-		expect(out.state.consentAt).toBeUndefined();
-		expect(out.messages.map((m) => m.text)).toEqual([
-			withName(t.consult_phone_question, "Мария"),
-		]);
+	test("известно только имя — после подтверждения сразу вопрос о телефоне", () => {
+		const known = { name: "Мария", consentGranted: true };
+		const start = startTargetFlow("consult", t, known);
+		const out = applyScenarioAction(start.state, "sc_confirm", t, null, known);
+		expect(out?.state.step).toBe("phone");
+		expect(out?.state.name).toBe("Мария");
+		expect(out?.state.consentAt).toBeUndefined();
 	});
 
-	test("консультация: в карточке только отметка о согласии — спрашиваем имя", () => {
-		const out = startConsultation(t, {
-			consentGranted: true,
-			consentAt: CONSENT_AT,
-		});
-		expect(out.state.step).toBe("name");
-		expect(out.state.consentAt).toBe(CONSENT_AT);
-		expect(out.messages.map((m) => m.text)).toEqual([t.name_question]);
-	});
-
-	test("кнопка «Записаться» в общем меню — тоже без согласия", () => {
-		const out = applyScenarioAction(
-			startScenario(t).state,
-			"sc_consult",
-			t,
-			null,
-			{ consentGranted: true },
-		);
+	test("в карточке только отметка о согласии — после подтверждения спрашиваем имя", () => {
+		const known = { consentGranted: true, consentAt: CONSENT_AT };
+		const start = startTargetFlow("consult", t, known);
+		const out = applyScenarioAction(start.state, "sc_confirm", t, null, known);
 		expect(out?.state.step).toBe("name");
+		expect(out?.state.consentAt).toBe(CONSENT_AT);
+	});
+
+	test("кнопка заявки в главном меню тоже пропускает экран согласия", () => {
+		const out = applyScenarioAction({ step: "entry" }, "sc_consult", t, null, {
+			consentGranted: true,
+		});
+		expect(out?.state.step).toBe("confirm");
 		expect(out?.state.flow).toBe("consult");
 	});
 
-	test("кнопка «Получить гайд» — сразу выбор категории", () => {
-		const out = applyScenarioAction(
-			startScenario(t).state,
-			"sc_guide",
-			t,
-			null,
-			{ name: "Иван", consentGranted: true, consentAt: CONSENT_AT },
-		);
-		expect(out?.state.step).toBe("category");
+	test("открытый гайд выдаётся сразу и не использует анкетные данные CRM", () => {
+		const out = applyScenarioAction({ step: "entry" }, "sc_guide", t, null, {
+			name: "Иван",
+			consentGranted: true,
+			consentAt: CONSENT_AT,
+		});
+		expect(out?.state.step).toBe("subscribe");
 		expect(out?.state.flow).toBe("guide");
-		expect(out?.state.consentAt).toBe(CONSENT_AT);
-		// Имя из CRM флоу гайда не использует — как и после кнопки согласия.
 		expect(out?.state.name).toBeUndefined();
-		expect(out?.track).toEqual(["guide_click", "consent"]);
+		expect(out?.lead).toBeUndefined();
+		expect(out?.track).toEqual(["guide_click"]);
 	});
 
 	test("кодовое слово кампании — приветствие и сразу вопрос про email", () => {
@@ -150,7 +147,6 @@ describe("согласие уже отмечено в CRM — экран сог�
 			step: "email",
 			flow: "guide",
 			campaignId: "campaign-1",
-			audience: "child",
 			consentAt: CONSENT_AT,
 		});
 		expect(out.messages.map((m) => m.text)).toEqual([
@@ -159,35 +155,33 @@ describe("согласие уже отмечено в CRM — экран сог�
 		]);
 		expect(out.track).toEqual(["guide_click", "consent"]);
 	});
-
 });
 
-describe("согласие в CRM не отмечено — экран согласия остаётся", () => {
+describe("согласие в CRM не отмечено", () => {
 	const known = { name: "Иван", phone: "+79991234567" };
 
-	test("консультация", () => {
-		const out = startConsultation(t, known);
+	test("заявка по-прежнему начинается с экрана согласия", () => {
+		const out = startTargetFlow("consult", t, known);
 		expect(out.state.step).toBe("consent");
 		expect(out.lead).toBeUndefined();
 		expect(out.track).toEqual(["consult_click"]);
 	});
 
-	test("гайд из общего меню", () => {
+	test("открытый гайд не требует согласия на ПДн", () => {
 		const out = applyScenarioAction(
-			startScenario(t).state,
+			startScenario(t, { consentGranted: true }).state,
 			"sc_guide",
 			t,
 			null,
 			known,
 		);
-		expect(out?.state.step).toBe("consent");
+		expect(out?.state.step).toBe("subscribe");
 		expect(out?.track).toEqual(["guide_click"]);
 	});
 
-	test("кодовое слово кампании", () => {
+	test("кодовое слово кампании требует согласия, потому что собирает email", () => {
 		const out = startGuideCampaign(campaign, t, known);
 		expect(out.state.step).toBe("consent");
 		expect(out.messages).toHaveLength(2);
 	});
-
 });

@@ -2,6 +2,7 @@ import { botBackgroundTasks } from "../bot-background";
 import { adsSync } from "./ads-sync";
 import { deliverBroadcast } from "./broadcast";
 import { calendarReminders } from "./calendar-reminders";
+import { consentLogExport } from "./consent-log-export";
 import { getHatchetClient } from "./client";
 import { crmBackup, crmBackupSchedule } from "./crm-backup";
 import { diagnosticDealRecheck } from "./diagnostic-recheck";
@@ -21,6 +22,7 @@ export const hatchetTasks = [
 	ingestEmailEvents,
 	crmBackup,
 	crmBackupSchedule,
+	consentLogExport,
 	dealsSync,
 	dealStageHistorySync,
 	adsSync,

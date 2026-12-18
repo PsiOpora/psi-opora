@@ -62,6 +62,26 @@ describe("withUserLock", () => {
 		expect(order).toEqual(["first:start", "first:end", "second:start"]);
 	});
 
+	test("ожидание дольше прежних 12 секунд не теряет сообщение", async () => {
+		const redis = createFakeRedis();
+		const set = redis.set.bind(redis);
+		const now = Date.now;
+		let attempts = 0;
+		redis.set = async (...args) => {
+			if (++attempts === 1) {
+				Date.now = () => now() + 13000;
+				return null;
+			}
+			return set(...args);
+		};
+		try {
+			expect(await withUserLock(redis, "user:1", async () => "delivered")).toBe(
+				"delivered",
+			);
+		} finally {
+			Date.now = now;
+		}
+	});
 	test("разные ключи не блокируют друг друга", async () => {
 		const redis = createFakeRedis();
 		const order: string[] = [];

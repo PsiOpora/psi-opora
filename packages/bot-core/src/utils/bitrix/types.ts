@@ -1,3 +1,9 @@
+import type {
+	ScenarioAudience,
+	ScenarioFlow,
+	ScenarioIssue,
+} from "../../scenario/types";
+
 /**
  * Минимальный интерфейс Bitrix24-клиента, который нужен методам `imconnector.*`
  * (`imconnector.register`/`imconnector.activate`/`imconnector.send.messages`
@@ -60,11 +66,11 @@ export interface DealData extends ContactData {
 	/** Дополнительный комментарий к сделке (выбор пользователя в сценарии). */
 	comment?: string;
 	/** Ветка сценария (см. scenario/engine.ts) — попадает в заголовок и «Продукт». */
-	flow?: "consult" | "guide";
-	/** Выбор в флоу гайда: кому нужна помощь. */
-	audience?: "child" | "self";
-	/** Выбор в флоу гайда: с чем связаны трудности. */
-	issue?: "eating" | "ocd" | "other";
+	flow?: ScenarioFlow;
+	/** Выбор в legacy-флоу гайда: кому нужна помощь. */
+	audience?: ScenarioAudience;
+	/** Выбор в legacy-флоу гайда: с чем связаны трудности. */
+	issue?: ScenarioIssue;
 	/**
 	 * Кастомная воронка/стадия Bitrix для сделок вне дефолтного пайплайна.
 	 * buildDealFields не знает про конкретные значения flow — вызывающая

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { dbQueryMocks } from "../../../tests/db-queries-mock";
 import type { PendingAdSearchQueryLookup } from "@psi-opora/db/queries";
 import type { DirectReportParams, DirectReportRow } from "../direct-reports";
 
@@ -12,6 +13,7 @@ const bumped: string[] = [];
 const reportCalls: DirectReportParams[] = [];
 
 mock.module("@psi-opora/db/queries", () => ({
+	...dbQueryMocks,
 	getAdCredentials: () =>
 		Promise.resolve({
 			yandexClientId: "id",

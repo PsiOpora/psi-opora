@@ -145,10 +145,10 @@ export async function deliverMessageToOpenLine(
 	api: BitrixApiLike | undefined,
 	data: OpenLineMessageData,
 	kind: OpenLineDeliveryKind = "send",
-): Promise<void> {
-	if (!api) return;
+): Promise<boolean> {
+	if (!api) return false;
 	const config = await getBotConnector(data.messenger);
-	if (!config) return;
+	if (!config) return false;
 
 	const name = sanitizeOpenLineName(data.name);
 
@@ -182,6 +182,7 @@ export async function deliverMessageToOpenLine(
 			],
 		},
 	);
+	return true;
 }
 
 /**

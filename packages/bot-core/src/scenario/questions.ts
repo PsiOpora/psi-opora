@@ -1,5 +1,5 @@
 import type { ScenarioTexts } from "./texts";
-import type { ScenarioMessage, ScenarioState } from "./types";
+import type { ScenarioFlow, ScenarioMessage, ScenarioState } from "./types";
 
 /** Подстановка имени клиента в текст с плейсхолдером {name}. */
 export function withName(text: string, name: string | undefined): string {
@@ -18,20 +18,27 @@ export function withFields(
 	return result;
 }
 
+/** Главное меню после проверки согласия на обработку ПДн. */
 export function entryQuestion(t: ScenarioTexts): ScenarioMessage {
 	return {
 		text: t.welcome,
 		buttons: [
 			[{ label: t.btn_consult, action: "sc_consult" }],
+			[{ label: t.btn_free_group, action: "sc_free_group" }],
+			[{ label: t.btn_paid_group, action: "sc_paid_group" }],
 			[{ label: t.btn_guide, action: "sc_guide" }],
 		],
 	};
 }
 
+export function mainMenuButton(t: ScenarioTexts) {
+	return { label: t.btn_main_menu, action: "sc_main_menu" as const };
+}
+
 /**
  * Кнопка отказа показывается, только если для неё задан текст —
  * btn_consent_decline можно очистить в дашборде, чтобы оставить
- * единственную кнопку согласия (см. бот Андрея Клюева).
+ * единственную кнопку согласия.
  */
 export function consentQuestion(t: ScenarioTexts): ScenarioMessage {
 	const declineLabel = t.btn_consent_decline?.trim();
@@ -44,6 +51,41 @@ export function consentQuestion(t: ScenarioTexts): ScenarioMessage {
 				: []),
 		],
 	};
+}
+
+/** Сообщение-подтверждение целевой ветки перед оформлением заявки. */
+export function branchIntroQuestion(
+	flow: ScenarioFlow,
+	t: ScenarioTexts,
+): ScenarioMessage | null {
+	if (flow === "consult") {
+		return {
+			text: t.consult_intro,
+			buttons: [
+				[{ label: t.btn_confirm_consult, action: "sc_confirm" }],
+				[mainMenuButton(t)],
+			],
+		};
+	}
+	if (flow === "free_group") {
+		return {
+			text: t.free_group_intro,
+			buttons: [
+				[{ label: t.btn_join_free_group, action: "sc_confirm" }],
+				[mainMenuButton(t)],
+			],
+		};
+	}
+	if (flow === "paid_group") {
+		return {
+			text: t.paid_group_intro,
+			buttons: [
+				[{ label: t.btn_confirm_paid_group, action: "sc_confirm" }],
+				[mainMenuButton(t)],
+			],
+		};
+	}
+	return null;
 }
 
 export function categoryQuestion(t: ScenarioTexts): ScenarioMessage {
@@ -74,12 +116,8 @@ export function emailQuestion(t: ScenarioTexts): ScenarioMessage {
 	};
 }
 
-/**
- * Email-вопрос флоу консультации — с кнопкой «продолжить без email»
- * (клиент и так уже оставил телефон, специалист свяжется по нему).
- * Раньше кнопки не было — клиенты, у которых нет/не хочется давать email,
- * упирались в повторяющееся «Не удалось распознать email» по кругу.
- */
+/** Email-вопрос заявки — с кнопкой «Без email»: заявка не должна зависнуть,
+ * если клиент не хочет оставлять почту. */
 export function consultEmailQuestion(t: ScenarioTexts): ScenarioMessage {
 	return {
 		text: t.consult_email_question,
@@ -90,6 +128,19 @@ export function consultEmailQuestion(t: ScenarioTexts): ScenarioMessage {
 export function phoneQuestion(t: ScenarioTexts): ScenarioMessage {
 	return {
 		text: t.phone_question,
+		buttons: [[{ label: t.btn_skip_phone, action: "sc_skip_phone" }]],
+	};
+}
+
+export function applicationPhoneQuestion(
+	flow: ScenarioFlow,
+	t: ScenarioTexts,
+): ScenarioMessage {
+	return {
+		text:
+			flow === "free_group"
+				? t.free_group_phone_question
+				: t.consult_phone_question,
 		buttons: [[{ label: t.btn_skip_phone, action: "sc_skip_phone" }]],
 	};
 }
@@ -106,6 +157,70 @@ export function subscribeQuestion(t: ScenarioTexts): ScenarioMessage {
 	};
 }
 
+/** Открытый материал (книга/гайд) — выдаётся без анкеты и обязательного согласия. */
+export function openMaterialMessage(
+	flow: ScenarioFlow,
+	t: ScenarioTexts,
+): ScenarioMessage | null {
+	if (flow === "book") {
+		return {
+			text: t.book_text,
+			buttons: [
+				[{ label: t.btn_open_book, url: t.book_url }],
+				[mainMenuButton(t)],
+			],
+		};
+	}
+	if (flow === "guide") {
+		return {
+			text: t.guide_text,
+			buttons: [
+				[{ label: t.btn_open_guide, url: t.guide_url }],
+				[mainMenuButton(t)],
+			],
+		};
+	}
+	return null;
+}
+
+export function openMaterialFollowupMessage(
+	flow: ScenarioFlow,
+	t: ScenarioTexts,
+): ScenarioMessage | null {
+	if (flow === "book") {
+		return {
+			text: t.book_followup,
+			buttons: [
+				[{ label: t.btn_consult, action: "sc_consult" }],
+				[{ label: t.btn_free_group, action: "sc_free_group" }],
+				[mainMenuButton(t)],
+			],
+		};
+	}
+	if (flow === "guide") {
+		return {
+			text: t.guide_followup,
+			buttons: [
+				[{ label: t.btn_consult, action: "sc_consult" }],
+				[{ label: t.btn_free_group, action: "sc_free_group" }],
+				[mainMenuButton(t)],
+			],
+		};
+	}
+	return null;
+}
+
+export function freeGroupSuccessMessage(t: ScenarioTexts): ScenarioMessage {
+	return {
+		text: t.free_group_success,
+		buttons: [
+			[{ label: t.btn_free_group_max, url: t.free_group_max_url }],
+			[{ label: t.btn_free_group_vk, url: t.free_group_vk_url }],
+			[mainMenuButton(t)],
+		],
+	};
+}
+
 /** Вопрос текущего шага — для повтора и напоминаний. */
 export function stepQuestion(
 	state: ScenarioState,
@@ -116,6 +231,8 @@ export function stepQuestion(
 			return entryQuestion(t);
 		case "consent":
 			return consentQuestion(t);
+		case "confirm":
+			return state.flow ? branchIntroQuestion(state.flow, t) : null;
 		case "name":
 			return { text: t.name_question };
 		case "category":
@@ -123,12 +240,12 @@ export function stepQuestion(
 		case "issue":
 			return issueQuestion(t);
 		case "email":
-			return state.flow === "consult"
+			return state.flow === "consult" || state.flow === "free_group"
 				? consultEmailQuestion(t)
 				: emailQuestion(t);
 		case "phone":
-			return state.flow === "consult"
-				? { text: withName(t.consult_phone_question, state.name) }
+			return state.flow === "consult" || state.flow === "free_group"
+				? applicationPhoneQuestion(state.flow, t)
 				: phoneQuestion(t);
 		case "subscribe":
 			return subscribeQuestion(t);

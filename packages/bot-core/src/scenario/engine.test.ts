@@ -3,654 +3,422 @@ import {
 	applyScenarioAction,
 	applyScenarioText,
 	describeLead,
+	type GuideCampaignContext,
 	type ScenarioOutput,
-	startConsultation,
+	startGuideCampaign,
 	startScenario,
-	withName,
+	startTargetFlow,
 } from "./engine";
 import { DEFAULT_SCENARIO_TEXTS as t } from "./texts";
 
-/** Прогоняет цепочку действий/текстов, возвращает последний output. */
-async function run(
-	steps: Array<{ action?: string; text?: string }>,
-): Promise<ScenarioOutput> {
-	let out = startScenario(t);
-	for (const step of steps) {
-		const next = step.action
-			? // biome-ignore lint/suspicious/noExplicitAny: тесты передают и невалидные action
-				applyScenarioAction(out.state, step.action as any, t)
-			: await applyScenarioText(out.state, step.text ?? "", t);
-		if (!next) throw new Error(`шаг не обработан: ${JSON.stringify(step)}`);
-		out = next;
-	}
-	return out;
+const campaign: GuideCampaignContext = {
+	id: "campaign-1",
+	keyword: "ШКОЛА",
+	title: "Гайд про школу",
+	guideId: "guide-1",
+	welcomeMessage: "Здравствуйте!",
+	emailQuestion: "На какой email прислать гайд про школу?",
+	emailSubject: "Ваш гайд",
+	emailBody: "Гайд во вложении",
+	deliveryMessage: "Держите гайд",
+};
+
+function actions(message: ScenarioOutput | null | undefined) {
+	return message?.messages
+		.flatMap((m) => m.buttons ?? [])
+		.flat()
+		.map((b) => b.action);
 }
 
-describe("startScenario", () => {
-	test("приветствие с выбором: консультация или гайд, трекается start", async () => {
+async function text(
+	out: ScenarioOutput,
+	value: string,
+): Promise<ScenarioOutput> {
+	const next = await applyScenarioText(out.state, value, t);
+	if (!next) throw new Error(`текст не обработан: ${value}`);
+	return next;
+}
+
+function action(
+	out: ScenarioOutput,
+	value: Parameters<typeof applyScenarioAction>[1],
+	knownContact?: Parameters<typeof applyScenarioAction>[4],
+): ScenarioOutput {
+	const next = applyScenarioAction(out.state, value, t, null, knownContact);
+	if (!next) throw new Error(`кнопка не обработана: ${value}`);
+	return next;
+}
+
+describe("старт и главное меню", () => {
+	test("новый пользователь без метки сначала видит согласие на ПДн", () => {
 		const out = startScenario(t);
+		expect(out.state.step).toBe("consent");
+		expect(out.track).toEqual(["start"]);
+		expect(out.messages[0]?.text).toBe(t.consent_text);
+		expect(actions(out)).toContain("consent_agree");
+	});
+
+	test("после согласия показываются четыре целевые ветки", () => {
+		const start = startScenario(t);
+		const out = action(start, "consent_agree");
 		expect(out.state.step).toBe("entry");
-		expect(out.messages[0]?.text).toBe(t.welcome);
-		expect(out.messages[0]?.buttons?.flat().map((b) => b.action)).toEqual([
+		expect(out.messages.at(-1)?.text).toBe(t.welcome);
+		expect(actions(out)).toEqual([
 			"sc_consult",
+			"sc_free_group",
+			"sc_paid_group",
 			"sc_guide",
 		]);
-		expect(out.track).toEqual(["start"]);
+		expect(out.consentEvents?.[0]).toMatchObject({
+			type: "pdn",
+			action: "granted",
+		});
+	});
+
+	test("известный клиент с согласием сразу получает меню", () => {
+		const out = startScenario(t, {
+			name: "Иван",
+			consentGranted: true,
+			consentAt: "2026-10-17T10:00:00Z",
+		});
+		expect(out.state.step).toBe("entry");
+		expect(out.track).toEqual(["start", "consent"]);
+		expect(out.messages[0]?.text).toBe(t.welcome);
 	});
 });
 
-describe("флоу «запись на консультацию»", () => {
-	test("кнопка «Записаться» показывает согласие на ПДн", async () => {
-		const out = await run([{ action: "sc_consult" }]);
-		expect(out.state.step).toBe("consent");
-		expect(out.state.flow).toBe("consult");
-		expect(out.track).toEqual(["consult_click"]);
-		expect(out.messages[0]?.text).toBe(t.consent_text);
-		// btn_consent_decline по умолчанию пустой — кнопка отказа скрыта
-		// (см. бот Андрея Клюева, hint в texts.ts).
-		expect(out.messages[0]?.buttons?.flat().map((b) => b.action)).toEqual([
-			"consent_agree",
+describe("ветка «Бесплатная консультация»", () => {
+	test("deep-link: приветствие → согласие → подтверждение ветки", () => {
+		const start = startTargetFlow("consult", t, null, { deeplink: true });
+		expect(start.state).toMatchObject({ step: "consent", flow: "consult" });
+		expect(start.messages.map((m) => m.text)).toEqual([
+			"Здравствуйте! Вас приветствует чат-бот психолога Андрея Клюева. Вы перешли по ссылке, чтобы записаться на бесплатную консультацию. После получения вашей заявки вы сможете продолжить общение здесь же, с Евгенией — помощницей Андрея Клюева.",
+			t.consent_text,
 		]);
+
+		const consent = action(start, "consent_agree");
+		expect(consent.state.step).toBe("confirm");
+		expect(consent.messages.at(-1)?.text).toBe(t.consult_intro);
+		expect(actions(consent)).toContain("sc_confirm");
 	});
 
-	test("полный путь: согласие → имя → телефон → email → сделка", async () => {
-		const out = await run([
-			{ action: "sc_consult" },
-			{ action: "consent_agree" },
-			{ text: "Анна" },
-			{ text: "+7 999 123-45-67" },
-			{ text: "anna@example.com" },
-		]);
+	test("полный путь собирает только недостающие данные и завершается вопросом о рекламе", async () => {
+		let out = startTargetFlow("consult", t, {
+			consentGranted: true,
+			consentAt: "2026-10-17T10:00:00Z",
+		});
+		expect(out.state.step).toBe("confirm");
+		out = action(out, "sc_confirm");
+		expect(out.state.step).toBe("name");
+		out = await text(out, "Анна");
+		expect(out.state.step).toBe("phone");
+		out = await text(out, "+7 999 123-45-67");
+		expect(out.state.step).toBe("email");
+		out = await text(out, "anna@example.com");
 
-		expect(out.state.step).toBe("done");
+		expect(out.state.step).toBe("subscribe");
 		expect(out.lead).toEqual({
 			flow: "consult",
 			phone: "+7 999 123-45-67",
 			email: "anna@example.com",
 			name: "Анна",
-			consentAt: out.lead?.consentAt,
+			consentAt: "2026-10-17T10:00:00Z",
 		});
-		expect(out.lead?.consentAt).toBeTruthy();
-		expect(out.messages[0]?.text).toContain("Анна");
+		expect(out.messages.map((m) => m.text)).toEqual([
+			t.consult_success,
+			t.book_fragment_after_application,
+			t.subscribe_question,
+		]);
+
+		const ads = action(out, "sc_sub_yes");
+		expect(ads.state.step).toBe("done");
+		expect(ads.subscribeChoice).toBe("yes");
+		expect(ads.track).toEqual(["marketing_consent", "subscribe"]);
+		expect(ads.consentEvents?.[0]).toMatchObject({
+			type: "ads",
+			action: "granted",
+		});
 	});
 
-	test("согласие на ПДн ведёт сразу к вопросу об имени, без шага рекламы", async () => {
-		const consent = await run([
-			{ action: "sc_consult" },
-			{ action: "consent_agree" },
-		]);
-		expect(consent.state.step).toBe("name");
-		expect(consent.state.consentAt).toBeTruthy();
-		expect(consent.track).toEqual(["consent"]);
-		expect(consent.messages.map((m) => m.text)).toEqual([t.name_question]);
-
-		// consult_phone_question по умолчанию не содержит {name} — см. ТЗ
-		// (сообщение 3: «Введите ваш номер телефона...», без обращения по имени).
-		const name = await applyScenarioText(consent.state, "Пётр", t);
-		expect(name?.track).toEqual(["name"]);
-		expect(name?.messages[0]?.text).toBe(t.consult_phone_question);
-		expect(name?.state.step).toBe("phone");
+	test("полностью известный клиент всё равно явно подтверждает заявку, анкеты нет", () => {
+		const known = {
+			name: "Иван",
+			phone: "+79991234567",
+			email: "ivan@example.com",
+			consentGranted: true,
+			consentAt: "2026-10-17T10:00:00Z",
+		};
+		const start = startTargetFlow("consult", t, known);
+		expect(start.state.step).toBe("confirm");
+		const out = action(start, "sc_confirm", known);
+		expect(out.state.step).toBe("subscribe");
+		expect(out.lead).toMatchObject({
+			flow: "consult",
+			name: "Иван",
+			phone: "+79991234567",
+			email: "ivan@example.com",
+		});
 	});
 
-	test("отказ от согласия завершает сценарий без заявки", async () => {
-		const out = await run([
-			{ action: "sc_consult" },
-			{ action: "consent_decline" },
-		]);
-		expect(out.state.step).toBe("done");
-		expect(out.lead).toBeUndefined();
-		expect(out.messages[0]?.text).toBe(t.consent_declined);
+	test("техническое имя «Клиент» не считается известным именем", () => {
+		const start = startTargetFlow("consult", t, {
+			name: "Клиент",
+			phone: "+79991234567",
+			email: "ivan@example.com",
+			consentGranted: true,
+		});
+		const out = action(start, "sc_confirm", {
+			name: "Клиент",
+			phone: "+79991234567",
+			email: "ivan@example.com",
+			consentGranted: true,
+		});
+		expect(out.state.step).toBe("name");
 	});
 
-	test("вопрос email в флоу консультации содержит кнопку «без email»", async () => {
-		const out = await run([
-			{ action: "sc_consult" },
-			{ action: "consent_agree" },
-			{ text: "Анна" },
-			{ text: "89991234567" },
-		]);
+	test("кнопки «без телефона» и «без email» не блокируют заявку", async () => {
+		let out = startTargetFlow("consult", t, {
+			consentGranted: true,
+			consentAt: "2026-10-17T10:00:00Z",
+		});
+		out = action(out, "sc_confirm");
+		out = await text(out, "Анна");
+		out = action(out, "sc_skip_phone");
 		expect(out.state.step).toBe("email");
+		out = action(out, "sc_skip_email");
+		expect(out.state.step).toBe("subscribe");
+		expect(out.lead).toMatchObject({
+			flow: "consult",
+			name: "Анна",
+			phone: "",
+		});
+		expect(out.lead?.email).toBeUndefined();
+	});
+
+	test("телефон проверяется не более двух раз: после второй ошибки сценарий идёт дальше", async () => {
+		let out = startTargetFlow("consult", t, {
+			name: "Анна",
+			consentGranted: true,
+			consentAt: "2026-10-17T10:00:00Z",
+		});
+		out = action(out, "sc_confirm");
+		expect(out.state.step).toBe("phone");
+		out = await text(out, "абв");
+		expect(out.state.step).toBe("phone");
+		expect(out.state.phoneAttempts).toBe(1);
+		out = await text(out, "всё ещё не телефон");
+		expect(out.state.step).toBe("email");
+		expect(out.state.phone).toBe("всё ещё не телефон");
+	});
+
+	test("отказ от согласия не создаёт заявку и предлагает только открытые материалы", () => {
+		const start = startTargetFlow("consult", t);
+		const out = action(start, "consent_decline");
+		expect(out.state.step).toBe("done");
+		expect(out.lead).toBeUndefined();
+		expect(out.dropReason).toEqual({ step: "consent", reason: "declined" });
+		expect(out.consentEvents?.[0]).toMatchObject({
+			type: "pdn",
+			action: "declined",
+		});
+		const urls = out.messages
+			.flatMap((m) => m.buttons ?? [])
+			.flat()
+			.map((b) => b.url);
+		expect(urls).toEqual([t.guide_url, t.book_url]);
+	});
+});
+
+describe("ветки групп", () => {
+	test("бесплатная группа: заявка и ссылки на сообщества после недостающих данных", async () => {
+		let out = startTargetFlow("free_group", t, {
+			consentGranted: true,
+			consentAt: "2026-10-17T10:00:00Z",
+		});
+		expect(out.state.step).toBe("confirm");
+		expect(out.messages.at(-1)?.text).toBe(t.free_group_intro);
+		out = action(out, "sc_confirm");
+		out = await text(out, "Мария");
+		out = await text(out, "89991234567");
+		out = action(out, "sc_skip_email");
+
+		expect(out.state.step).toBe("subscribe");
+		expect(out.lead).toMatchObject({
+			flow: "free_group",
+			name: "Мария",
+			phone: "89991234567",
+		});
+		expect(out.messages[0]?.text).toBe(t.free_group_success);
+		const urls = out.messages[0]?.buttons?.flat().map((b) => b.url);
+		expect(urls).toEqual([t.free_group_max_url, t.free_group_vk_url]);
+	});
+
+	test("платная группа: после подтверждения заявка уходит без обязательной анкеты", () => {
+		const start = startTargetFlow("paid_group", t, {
+			consentGranted: true,
+			consentAt: "2026-10-17T10:00:00Z",
+		});
+		expect(start.state.step).toBe("confirm");
+		const token = start.messages
+			.flatMap((m) => m.buttons?.flat() ?? [])
+			.find((btn) => btn.action === "sc_confirm")?.confirmToken;
+		expect(applyScenarioAction(start.state, "sc_confirm", t)).toBeNull();
 		expect(
-			out.messages
-				.at(-1)
-				?.buttons?.flat()
-				.map((b) => b.action),
-		).toEqual(["sc_skip_email"]);
-	});
-
-	test("кнопка «без email» в флоу консультации сразу заводит заявку", async () => {
-		const out = await run([
-			{ action: "sc_consult" },
-			{ action: "consent_agree" },
-			{ text: "Анна" },
-			{ text: "89991234567" },
-			{ action: "sc_skip_email" },
-		]);
-		expect(out.state.step).toBe("done");
-		expect(out.lead?.email).toBeUndefined();
-		expect(out.lead?.phone).toBe("89991234567");
-		expect(out.lead?.name).toBe("Анна");
-		expect(out.messages).toHaveLength(1);
-		expect(out.messages[0]?.text).toContain("Анна");
-	});
-
-	test("после 3 нераспознанных email — сделка без email", async () => {
-		const out = await run([
-			{ action: "sc_consult" },
-			{ action: "consent_agree" },
-			{ text: "Анна" },
-			{ text: "89991234567" },
-			{ text: "не email" },
-			{ text: "снова нет" },
-			{ text: "и это нет" },
-		]);
-		expect(out.state.step).toBe("done");
-		expect(out.lead?.email).toBeUndefined();
-		expect(out.lead?.phone).toBe("89991234567");
-		expect(out.messages.map((m) => m.text)[0]).toBe(
-			t.consult_email_invalid_final,
-		);
-	});
-
-	test("после 3 нераспознанных телефонов сценарий завершается без заявки", async () => {
-		const out = await run([
-			{ action: "sc_consult" },
-			{ action: "consent_agree" },
-			{ text: "Анна" },
-			{ text: "абв" },
-			{ text: "где" },
-			{ text: "ёжз" },
-		]);
-		expect(out.state.step).toBe("done");
-		expect(out.lead).toBeUndefined();
-		expect(out.messages[0]?.text).toBe(t.consult_phone_invalid_final);
-	});
-
-	test("startConsultation — вход по старой кнопке «Записаться»", async () => {
-		const out = startConsultation(t);
-		expect(out.state.step).toBe("consent");
-		expect(out.state.flow).toBe("consult");
-		expect(out.track).toEqual(["consult_click"]);
-	});
-});
-
-describe("флоу «запись на консультацию»: клиент уже известен в CRM", () => {
-	test("известны имя и телефон — заявка уходит сразу, без вопросов", async () => {
-		const start = startConsultation(t);
-		const out = applyScenarioAction(start.state, "consent_agree", t, null, {
-			name: "Иван",
-			phone: "+79991234567",
-			email: "ivan@example.com",
-		});
-		expect(out?.state.step).toBe("done");
-		expect(out?.lead).toEqual({
-			flow: "consult",
-			phone: "+79991234567",
-			email: "ivan@example.com",
-			name: "Иван",
-			consentAt: out?.lead?.consentAt,
-		});
-		expect(out?.messages).toHaveLength(1);
-		expect(out?.messages[0]?.text).toContain("Иван");
-	});
-
-	test("известно только имя — сразу спрашиваем телефон, минуя вопрос об имени", async () => {
-		const start = startConsultation(t);
-		const out = applyScenarioAction(start.state, "consent_agree", t, null, {
-			name: "Мария",
-		});
-		expect(out?.state.step).toBe("phone");
-		expect(out?.state.name).toBe("Мария");
-		expect(out?.messages.map((m) => m.text)).toEqual([
-			withName(t.consult_phone_question, "Мария"),
-		]);
-	});
-
-	test("известны имя и email — после ввода телефона заявка уходит сразу, без вопроса про email", async () => {
-		const start = startConsultation(t);
-		const consent = applyScenarioAction(start.state, "consent_agree", t, null, {
-			name: "Мария",
-			email: "maria@example.com",
-		});
-		expect(consent?.state.step).toBe("phone");
-
-		const out = await applyScenarioText(
-			consent?.state as ScenarioOutput["state"],
-			"+79997654321",
+			applyScenarioAction(start.state, "sc_confirm", t, null, null, "stale"),
+		).toBeNull();
+		const out = applyScenarioAction(
+			start.state,
+			"sc_confirm",
 			t,
+			null,
+			null,
+			token,
 		);
-		expect(out?.state.step).toBe("done");
-		expect(out?.lead).toEqual({
-			flow: "consult",
-			phone: "+79997654321",
-			email: "maria@example.com",
-			name: "Мария",
-			consentAt: out?.lead?.consentAt,
-		});
-	});
-
-	test("известен только телефон — имя всё равно спрашиваем, а телефон больше не переспрашиваем", async () => {
-		const start = startConsultation(t);
-		const consent = applyScenarioAction(start.state, "consent_agree", t, null, {
-			phone: "+79995554433",
-		});
-		expect(consent?.state.step).toBe("name");
-
-		const afterName = await applyScenarioText(
-			consent?.state as ScenarioOutput["state"],
-			"Пётр",
-			t,
-		);
-		// Телефон уже известен — со следующего шага сразу email, а не "phone".
-		expect(afterName?.state.step).toBe("email");
-		expect(afterName?.state.phone).toBe("+79995554433");
-
-		const out = await applyScenarioText(
-			afterName?.state as ScenarioOutput["state"],
-			"petr@example.com",
-			t,
-		);
-		expect(out?.state.step).toBe("done");
-		expect(out?.lead).toEqual({
-			flow: "consult",
-			phone: "+79995554433",
-			email: "petr@example.com",
-			name: "Пётр",
-			consentAt: out?.lead?.consentAt,
-		});
-	});
-
-	test("флоу гайда не трогает знание из CRM — согласие ведёт к категории как обычно", async () => {
-		const out = await run([{ action: "sc_guide" }]);
-		const consent = applyScenarioAction(out.state, "consent_agree", t, null, {
-			name: "Игнорируется",
-			phone: "+70000000000",
-		});
-		expect(consent?.state.step).toBe("category");
-		expect(consent?.state.name).toBeUndefined();
-	});
-});
-
-describe("флоу гайда: ветка «трудности с ребенком»", () => {
-	test("полный путь: гайд → согласие → категория → тема → email → телефон → заявка", async () => {
-		const out = await run([
-			{ action: "sc_guide" },
-			{ action: "consent_agree" },
-			{ action: "sc_child" },
-			{ action: "sc_eating" },
-			{ text: "parent@example.com" },
-			{ text: "+7 999 123-45-67" },
-		]);
-
-		expect(out.state.step).toBe("done");
+		expect(out?.state.step).toBe("subscribe");
+		if (!out) throw new Error("confirmation rejected");
 		expect(out.lead).toEqual({
-			flow: "guide",
-			phone: "+7 999 123-45-67",
-			email: "parent@example.com",
-			audience: "child",
-			issue: "eating",
-			consentAt: out.lead?.consentAt,
+			flow: "paid_group",
+			phone: "",
+			email: undefined,
+			name: undefined,
+			consentAt: "2026-10-17T10:00:00Z",
 		});
-		expect(out.lead?.consentAt).toBeTruthy();
-		expect(out.track).toEqual(["phone"]);
-		expect(out.messages.map((m) => m.text)).toEqual([t.phone_thanks]);
-	});
-
-	test("кнопка «Получить гайд» ведёт к согласию на ПДн", async () => {
-		const out = await run([{ action: "sc_guide" }]);
-		expect(out.state.step).toBe("consent");
-		expect(out.state.flow).toBe("guide");
-		expect(out.track).toEqual(["guide_click"]);
-		expect(out.messages[0]?.buttons?.flat().map((b) => b.action)).toEqual([
-			"consent_agree",
-		]);
-	});
-
-	test("согласие в флоу гайда ведёт сразу к вопросу о категории, без шага рекламы", async () => {
-		const out = await run([
-			{ action: "sc_guide" },
-			{ action: "consent_agree" },
-		]);
-		expect(out.state.step).toBe("category");
-		expect(out.track).toEqual(["consent"]);
-		expect(out.messages.map((m) => m.text)).toEqual([t.category_question]);
-		expect(out.messages[0]?.buttons?.flat().map((b) => b.action)).toEqual([
-			"sc_child",
-			"sc_self",
-		]);
-	});
-
-	test("отказ от согласия завершает флоу гайда без заявки", async () => {
-		const out = await run([
-			{ action: "sc_guide" },
-			{ action: "consent_decline" },
-		]);
-		expect(out.state.step).toBe("done");
-		expect(out.lead).toBeUndefined();
-		expect(out.messages[0]?.text).toBe(t.consent_declined);
-	});
-
-	test("email принят — отправляется гайд и запрос телефона", async () => {
-		const out = await run([
-			{ action: "sc_guide" },
-			{ action: "consent_agree" },
-			{ action: "sc_child" },
-			{ action: "sc_other" },
-			{ text: "parent@example.com" },
-		]);
-		expect(out.state.step).toBe("phone");
-		expect(out.track).toEqual(["email"]);
 		expect(out.messages.map((m) => m.text)).toEqual([
-			t.lead_magnet,
-			t.phone_question,
-		]);
-		expect(out.contact).toEqual({
-			email: "parent@example.com",
-			consentAt: out.contact?.consentAt,
-		});
-		expect(out.contact?.consentAt).toBeTruthy();
-	});
-
-	test("кнопка «без email» всё равно выдаёт гайд в чат перед вопросом о телефоне", async () => {
-		const out = await run([
-			{ action: "sc_guide" },
-			{ action: "consent_agree" },
-			{ action: "sc_child" },
-			{ action: "sc_eating" },
-			{ action: "sc_skip_email" },
-		]);
-		expect(out.state.step).toBe("phone");
-		expect(out.state.email).toBeUndefined();
-		expect(out.messages.map((m) => m.text)).toEqual([
-			t.lead_magnet_no_email,
-			t.phone_question,
-		]);
-		expect(out.messages[0]?.guide).toBe(true);
-	});
-
-	test("после 3 нераспознанных email — гайд всё равно уходит в чат, дальше телефон", async () => {
-		const out = await run([
-			{ action: "sc_guide" },
-			{ action: "consent_agree" },
-			{ action: "sc_child" },
-			{ action: "sc_eating" },
-			{ text: "не email" },
-			{ text: "тоже не email" },
-			{ text: "и это нет" },
-		]);
-		expect(out.state.step).toBe("phone");
-		expect(out.state.email).toBeUndefined();
-		expect(out.messages.map((m) => m.text)).toEqual([
-			t.lead_magnet_no_email,
-			t.phone_question,
-		]);
-		expect(out.messages[0]?.guide).toBe(true);
-	});
-});
-
-describe("флоу гайда: ветка «помощь для себя»", () => {
-	test("телефон → заявка + вопрос о рассылке", async () => {
-		const out = await run([
-			{ action: "sc_guide" },
-			{ action: "consent_agree" },
-			{ action: "sc_self" },
-			{ action: "sc_other" },
-			{ text: "89991234567" },
-		]);
-		expect(out.state.step).toBe("subscribe");
-		expect(out.lead?.audience).toBe("self");
-		expect(out.track).toEqual(["phone"]);
-		expect(out.messages[0]?.text).toBe(t.subscribe_question);
-	});
-
-	test("согласие на рассылку трекается и уходит эффектом", async () => {
-		const out = await run([
-			{ action: "sc_guide" },
-			{ action: "consent_agree" },
-			{ action: "sc_self" },
-			{ action: "sc_eating" },
-			{ text: "89991234567" },
-			{ action: "sc_sub_yes" },
-		]);
-		expect(out.state.step).toBe("done");
-		expect(out.track).toEqual(["subscribe"]);
-		expect(out.subscribeChoice).toBe("yes");
-		expect(out.messages.map((m) => m.text)).toEqual([t.subscribe_yes_reply]);
-	});
-
-	test("отказ от рассылки завершает сценарий без трекинга", async () => {
-		const out = await run([
-			{ action: "sc_guide" },
-			{ action: "consent_agree" },
-			{ action: "sc_self" },
-			{ action: "sc_other" },
-			{ text: "89991234567" },
-			{ action: "sc_sub_no" },
-		]);
-		expect(out.state.step).toBe("done");
-		expect(out.track).toEqual([]);
-		expect(out.subscribeChoice).toBe("no");
-	});
-});
-
-describe("проверка телефона перед созданием заявки", () => {
-	test.each(["consult", "guide"] as const)(
-		"%s: телефон должен содержать от 7 до 15 цифр",
-		async (flow) => {
-			const state = {
-				step: "phone",
-				flow,
-				name: "Анна",
-				email: "anna@example.com",
-			} as const;
-
-			for (const invalid of [
-				"-------",
-				"123-456",
-				"1234567890123456",
-				"тел. 1234567",
-			]) {
-				const out = await applyScenarioText(state, invalid, t);
-				expect(out?.state.step).toBe("phone");
-				expect(out?.state.phoneAttempts).toBe(1);
-				expect(out?.messages[0]?.text).toBe(t.phone_invalid);
-				expect(out?.lead).toBeUndefined();
-			}
-
-			for (const valid of ["123-4567", "+123 456 789 012 345"]) {
-				const out = await applyScenarioText(state, valid, t);
-				expect(out?.lead?.phone).toBe(valid);
-			}
-		},
-	);
-});
-
-describe("отказ от телефона и лимиты (флоу гайда)", () => {
-	test("«не оставлять телефон» в ветке «для себя» всё равно спрашивает про рассылку", async () => {
-		const out = await run([
-			{ action: "sc_guide" },
-			{ action: "consent_agree" },
-			{ action: "sc_self" },
-			{ action: "sc_other" },
-			{ action: "sc_skip_phone" },
-		]);
-		expect(out.state.step).toBe("subscribe");
-		expect(out.lead).toBeUndefined();
-		expect(out.messages.map((m) => m.text)).toEqual([
-			t.phone_declined,
+			t.paid_group_success,
+			t.book_fragment_after_application,
 			t.subscribe_question,
 		]);
 	});
+});
 
-	test("«не оставлять телефон» в ветке «ребёнок» завершает без заявки", async () => {
-		const out = await run([
-			{ action: "sc_guide" },
-			{ action: "consent_agree" },
-			{ action: "sc_child" },
-			{ action: "sc_eating" },
-			{ action: "sc_skip_email" },
-			{ action: "sc_skip_phone" },
-		]);
-		expect(out.state.step).toBe("done");
+describe("открытые материалы", () => {
+	test("гайд месяца выдаётся сразу, без ПДн, анкеты и сделки", () => {
+		const out = startTargetFlow("guide", t, null, { deeplink: true });
+		expect(out.state).toMatchObject({ step: "subscribe", flow: "guide" });
 		expect(out.lead).toBeUndefined();
-		expect(out.messages.map((m) => m.text)).toEqual([t.phone_declined]);
+		expect(out.contact).toBeUndefined();
+		expect(out.track).toEqual(["start", "guide_click"]);
+		expect(out.messages.map((m) => m.text)).toEqual([
+			t.guide_text,
+			t.guide_followup,
+			t.subscribe_question,
+		]);
+		expect(out.messages[0]?.buttons?.flat().map((b) => b.url)).toContain(
+			t.guide_url,
+		);
 	});
 
-	test("после 3 нераспознанных телефонов в ветке «ребёнок» сценарий завершается", async () => {
-		const out = await run([
-			{ action: "sc_guide" },
-			{ action: "consent_agree" },
-			{ action: "sc_child" },
-			{ action: "sc_eating" },
-			{ action: "sc_skip_email" },
-			{ text: "абв" },
-			{ text: "где" },
-			{ text: "ёжз" },
-		]);
-		expect(out.state.step).toBe("done");
-		expect(out.lead).toBeUndefined();
+	test("книга выдаётся сразу и предлагает маршруты обратно в заявки", () => {
+		const out = startTargetFlow("book", t);
+		expect(out.state).toMatchObject({ step: "subscribe", flow: "book" });
+		expect(out.track).toEqual(["book_click"]);
+		expect(out.messages[0]?.buttons?.flat().map((b) => b.url)).toContain(
+			t.book_url,
+		);
+		expect(actions(out)).toEqual(
+			expect.arrayContaining(["sc_consult", "sc_free_group", "sc_main_menu"]),
+		);
 	});
 
-	test("после 3 нераспознанных телефонов в ветке «для себя» тоже спрашивает про рассылку", async () => {
-		const out = await run([
-			{ action: "sc_guide" },
-			{ action: "consent_agree" },
-			{ action: "sc_self" },
-			{ action: "sc_other" },
-			{ text: "абв" },
-			{ text: "где" },
-			{ text: "ёжз" },
-		]);
-		expect(out.state.step).toBe("subscribe");
-		expect(out.lead).toBeUndefined();
+	test("из follow-up открытого материала можно перейти в консультацию", () => {
+		const material = startTargetFlow("guide", t);
+		const out = action(material, "sc_consult");
+		expect(out.state).toMatchObject({ step: "consent", flow: "consult" });
+		expect(out.track).toEqual(["consult_click"]);
+	});
+
+	test("отказ от рекламных сообщений — отдельное событие согласия", () => {
+		const material = startTargetFlow("guide", t);
+		const out = action(material, "sc_sub_no");
+		expect(out.state.step).toBe("done");
+		expect(out.subscribeChoice).toBe("no");
+		expect(out.track).toEqual(["marketing_consent"]);
+		expect(out.consentEvents?.[0]).toMatchObject({
+			type: "ads",
+			action: "declined",
+		});
 	});
 });
 
-describe("флоу гайда: тема «ОКР»", () => {
-	test("кнопка «ОКР» — третий вариант темы, помимо питания и «другого»", async () => {
-		const category = await run([
-			{ action: "sc_guide" },
-			{ action: "consent_agree" },
-			{ action: "sc_self" },
-		]);
-		expect(category.messages[0]?.buttons?.flat().map((b) => b.action)).toEqual([
-			"sc_eating",
-			"sc_ocd",
-			"sc_other",
-		]);
+describe("legacy-кампания по кодовому слову", () => {
+	test("согласие → email → выдача гайда кампании и заявка без телефона", async () => {
+		const start = startGuideCampaign(campaign, t);
+		expect(start.state).toMatchObject({
+			step: "consent",
+			flow: "guide",
+			campaignId: campaign.id,
+		});
+		const consent = applyScenarioAction(
+			start.state,
+			"consent_agree",
+			t,
+			campaign,
+		);
+		expect(consent?.state.step).toBe("email");
+		expect(consent?.messages.at(-1)?.text).toBe(campaign.emailQuestion);
 
-		const issue = applyScenarioAction(category.state, "sc_ocd", t);
-		expect(issue?.state.issue).toBe("ocd");
+		const out = await applyScenarioText(
+			consent?.state as ScenarioOutput["state"],
+			"parent@example.com",
+			t,
+			campaign,
+		);
+		expect(out?.state.step).toBe("subscribe");
+		expect(out?.lead).toMatchObject({
+			flow: "guide",
+			email: "parent@example.com",
+			phone: "",
+			campaignId: campaign.id,
+		});
+		expect(out?.messages[0]).toMatchObject({
+			text: campaign.deliveryMessage,
+			guide: true,
+			guideId: campaign.guideId,
+		});
 	});
 
-	test("заявка с темой «ОКР» доходит до сделки", async () => {
-		const out = await run([
-			{ action: "sc_guide" },
-			{ action: "consent_agree" },
-			{ action: "sc_self" },
-			{ action: "sc_ocd" },
-			{ text: "89991234567" },
-		]);
-		expect(out.lead?.issue).toBe("ocd");
+	test("кампания не выдаёт материал после трёх некорректных email", async () => {
+		const start = startGuideCampaign(campaign, t, { consentGranted: true });
+		let state = start.state;
+		for (const value of ["не email", "снова нет", "и это нет"]) {
+			const out = await applyScenarioText(state, value, t, campaign);
+			if (!out) throw new Error("email не обработан");
+			state = out.state;
+			if (out.state.step === "done") {
+				expect(out.lead).toBeUndefined();
+				expect(out.dropReason).toEqual({
+					step: "email",
+					reason: "email_invalid",
+				});
+				return;
+			}
+		}
+		throw new Error("кампания не завершилась после третьего неверного email");
 	});
 });
 
-describe("устойчивость к неожиданному вводу", () => {
-	test("кнопка чужого шага игнорируется (null)", async () => {
-		const start = startScenario(t);
-		expect(applyScenarioAction(start.state, "sc_eating", t)).toBeNull();
+describe("устойчивость и отзыв согласия", () => {
+	test("неожиданная кнопка и свободный вопрос не двигают сценарий", async () => {
+		const start = startTargetFlow("consult", t, { consentGranted: true });
 		expect(applyScenarioAction(start.state, "sc_sub_yes", t)).toBeNull();
-		expect(applyScenarioAction(start.state, "consent_agree", t)).toBeNull();
+		const confirm = action(start, "sc_confirm");
+		expect(
+			await applyScenarioText(confirm.state, "Сколько стоит консультация", t),
+		).toBeNull();
+		expect(
+			await applyScenarioText(confirm.state, "А какая цена?", t),
+		).toBeNull();
 	});
 
-	test("текст на кнопочном шаге повторяет вопрос только один раз", async () => {
-		const start = startScenario(t);
-		const first = await applyScenarioText(start.state, "привет", t);
-		expect(first?.messages[0]?.text).toBe(t.welcome);
-		const second = await applyScenarioText(
-			first?.state ?? start.state,
-			"ещё",
-			t,
-		);
-		expect(second).toBeNull();
+	test("главное меню — явный переход и сброс ветки", () => {
+		const material = startTargetFlow("guide", t);
+		const out = action(material, "sc_main_menu");
+		expect(out.state.step).toBe("entry");
+		expect(out.messages[0]?.text).toBe(t.welcome);
 	});
 
-	test("после завершения сценария текст игнорируется", async () => {
-		const out = await run([
-			{ action: "sc_guide" },
-			{ action: "consent_agree" },
-			{ action: "sc_child" },
-			{ action: "sc_eating" },
-			{ action: "sc_skip_email" },
-			{ action: "sc_skip_phone" },
-		]);
-		expect(await applyScenarioText(out.state, "любой текст", t)).toBeNull();
-	});
-
-	test("выбор кнопки сбрасывает nudged — вопрос повторится на новом шаге", async () => {
-		const start = startScenario(t);
-		const nudged = await applyScenarioText(start.state, "привет", t);
-		const next = applyScenarioAction(
-			nudged?.state ?? start.state,
-			"sc_guide",
-			t,
-		);
-		expect(next?.state.nudged).toBe(false);
-	});
-});
-
-describe("describeLead", () => {
-	test("гайд: комментарий содержит подписи кнопок категории и темы", async () => {
-		const comment = describeLead(
-			{ flow: "guide", phone: "+7", audience: "child", issue: "eating" },
-			t,
-		);
-		expect(comment).toContain(t.btn_child);
-		expect(comment).toContain(t.btn_issue_eating);
-	});
-
-	test("гайд: тема «ОКР» тоже попадает в комментарий", async () => {
-		const comment = describeLead(
-			{ flow: "guide", phone: "+7", audience: "self", issue: "ocd" },
-			t,
-		);
-		expect(comment).toContain(t.btn_issue_ocd);
-	});
-
-	test("консультация: комментарий указывает источник заявки", async () => {
-		const comment = describeLead(
-			{ flow: "consult", phone: "+7", name: "Анна" },
-			t,
-		);
-		expect(comment).toContain(t.btn_consult);
-	});
-});
-
-describe("отзыв согласия на обработку ПДн", () => {
-	test("распознаёт отзыв и просьбу удалить данные", async () => {
-		const { looksLikeConsentRevocation } = await import("./consent");
-		for (const text of [
-			"Прошу отозвать согласие на обработку персональных данных",
-			"отзываю своё согласие",
-			"Согласие на обработку данных я отзываю",
-			"Удалите мои персональные данные",
-			"Прошу принять отзыв согласия",
-		]) {
-			expect(looksLikeConsentRevocation(text)).toBe(true);
-		}
-		for (const text of [
-			"Развод с мужем",
-			"Даю согласие",
-			"Оставила отзыв на сайте. Согласна на консультацию",
-			"Оставила отзыв, согласие на обработку данных подтверждаю",
-		]) {
-			expect(looksLikeConsentRevocation(text)).toBe(false);
-		}
-	});
-
-	test("останавливает сценарий на кнопочном шаге, один раз отвечает и пишет причину отвала", async () => {
-		const start = await run([{ action: "sc_guide" }, { action: "consent_agree" }]);
-		expect(start.state.step).toBe("category");
+	test("отзыв согласия останавливает сценарий и пишет юридическое событие", async () => {
+		const start = startTargetFlow("consult", t, { consentGranted: true });
 		const out = await applyScenarioText(
 			start.state,
 			"Прошу отозвать согласие на обработку персональных данных",
@@ -658,43 +426,52 @@ describe("отзыв согласия на обработку ПДн", () => {
 		);
 		expect(out?.state.step).toBe("done");
 		expect(out?.state.consentRevoked).toBe(true);
-		expect(out?.state.consentAt).toBeUndefined();
-		expect(out?.consentRevoked).toBe(true);
 		expect(out?.messages[0]?.text).toBe(t.consent_revoked);
-		expect(out?.dropReason).toEqual({
-			step: "category",
-			reason: "consent_revoked",
+		expect(out?.consentEvents?.[0]).toMatchObject({
+			type: "pdn",
+			action: "revoked",
 		});
-		// повторное сообщение — уже диалог с оператором, бот молчит
-		expect(
-			await applyScenarioText(
-				out?.state ?? start.state,
-				"Прошу отозвать согласие",
-				t,
-			),
-		).toBeNull();
+	});
+});
+
+describe("describeLead", () => {
+	test("новые ветки получают человекочитаемый комментарий", () => {
+		expect(describeLead({ flow: "consult", phone: "+7" }, t)).toContain(
+			t.btn_consult,
+		);
+		expect(describeLead({ flow: "free_group", phone: "+7" }, t)).toContain(
+			t.btn_free_group,
+		);
+		expect(describeLead({ flow: "paid_group", phone: "+7" }, t)).toContain(
+			t.btn_paid_group,
+		);
 	});
 
-	test("если заметка оператору не записалась — следующее сообщение повторит только уведомление", async () => {
-		const state = { step: "done", consentRevoked: true, consentFlagPending: true } as const;
-		const retry = await applyScenarioText(state, "отзываю согласие", t);
-		expect(retry?.consentRevoked).toBe(true);
-		expect(retry?.messages).toEqual([]);
-		const done = await applyScenarioText(
-			{ step: "done", consentRevoked: true },
-			"отзываю согласие",
+	test("legacy-гайд сохраняет категорию и тему в комментарии", () => {
+		const comment = describeLead(
+			{ flow: "guide", phone: "+7", audience: "child", issue: "ocd" },
 			t,
 		);
-		expect(done).toBeNull();
+		expect(comment).toContain(t.btn_child);
+		expect(comment).toContain(t.btn_issue_ocd);
 	});
+});
 
-	test("на завершённом сценарии отвечает, но отвал не пишет", async () => {
-		const out = await applyScenarioText(
-			{ step: "done" },
-			"отзываю согласие",
-			t,
-		);
-		expect(out?.consentRevoked).toBe(true);
-		expect(out?.dropReason).toBeUndefined();
-	});
+test("дата согласия из сессии используется только при недоступной CRM", () => {
+	const options = { consentAt: "2026-01-01T00:00:00Z" };
+	expect(startTargetFlow("consult", t, null, options).state.consentAt).toBe(
+		options.consentAt,
+	);
+	const refused = startTargetFlow(
+		"consult",
+		t,
+		{ consentGranted: false, consentAt: options.consentAt },
+		options,
+	);
+	expect(refused.state.step).toBe("consent");
+	expect(refused.state.consentAt).toBeUndefined();
+	expect(
+		startTargetFlow("consult", t, { consentGranted: true }, options).state
+			.consentAt,
+	).toBeUndefined();
 });

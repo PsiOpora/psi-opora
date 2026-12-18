@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { dbQueryMocks } from "../../tests/db-queries-mock";
 
 type GenerateObjectResult = { needsAttention: boolean; summary: string };
 let nextResult: GenerateObjectResult = { needsAttention: false, summary: "" };
@@ -26,6 +27,7 @@ const getConversationMeta = mock(() => Promise.resolve(nextMeta));
 const addClientNote = mock(() => Promise.resolve(null));
 const addConversationTag = mock(() => Promise.resolve());
 mock.module("@psi-opora/db/queries", () => ({
+	...dbQueryMocks,
 	addClientNote,
 	addConversationTag,
 	getBitrixCrmLink: () => Promise.resolve(null),

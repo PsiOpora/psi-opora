@@ -33,7 +33,10 @@ interface FunnelChartProps {
 	/** Ссылка для клика по числу на шаге — например, на таблицу сделок с
 	 * предзаполненным фильтром. Если не задана, число не кликабельно. */
 	stepHref?: (step: FunnelStepStats) => string;
-	/** shareOfStart последнего шага за предыдущий период той же длины — если
+	/** Шаг целевого действия воронки. Если не задан, целью считается последний
+	 * шаг; у бота после цели могут идти необязательные пост-флоу шаги. */
+	goalStep?: string;
+	/** shareOfStart целевого шага за предыдущий период той же длины — если
 	 * задан, в подвале рядом с "Общая конверсия" показывается дельта. */
 	previousFinalShare?: number;
 }
@@ -54,8 +57,14 @@ export function FunnelChart({
 	showConversion = true,
 	hint,
 	stepHref,
+	goalStep,
 	previousFinalShare,
 }: FunnelChartProps) {
+	const foundGoalIndex = goalStep
+		? steps.findIndex((step) => step.step === goalStep)
+		: -1;
+	const goalIndex = foundGoalIndex >= 0 ? foundGoalIndex : steps.length - 1;
+	const goal = steps[goalIndex] ?? steps[steps.length - 1];
 	const normalizationBase = showConversion
 		? (steps[0]?.count ?? 1)
 		: Math.max(...steps.map((s) => s.count), 1);
@@ -179,22 +188,19 @@ export function FunnelChart({
 				<div className="mt-4 pt-3 border-t border-border/50 flex items-center justify-between text-sm">
 					<span className="flex items-center gap-1.5 text-muted-foreground">
 						Общая конверсия
-						<HelpHint text="Как считается: «% от старта» — доля сделок этого шага от количества на первом шаге воронки. «Конверсия с шага» — сколько сделок с предыдущего шага дошло до этого (сделки на шаге ÷ сделки на предыдущем шаге). «Потери» — сколько сделок не дошло с одного шага до следующего (разница в количестве). «Общая конверсия» — доля от первого шага, дошедшая до последнего." />
+						<HelpHint text="Как считается: «% от старта» — доля пользователей этого шага от количества на первом шаге воронки. «Конверсия с шага» — сколько пользователей с предыдущего шага дошло до этого. «Потери» — разница в количестве между соседними шагами. «Общая конверсия» — доля от первого шага, дошедшая до целевого действия ветки." />
 					</span>
 					<div className="flex items-center gap-2">
 						<span className="font-semibold text-foreground">
-							{formatPercent(steps[steps.length - 1]?.shareOfStart ?? 0)}
+							{formatPercent(goal?.shareOfStart ?? 0)}
 						</span>
 						<span className="text-muted-foreground text-xs">
 							({formatNumber(steps[0]?.count ?? 0)} →{" "}
-							{formatNumber(steps[steps.length - 1]?.count ?? 0)})
+							{formatNumber(goal?.count ?? 0)})
 						</span>
 						{previousFinalShare !== undefined && (
 							<DeltaBadge
-								delta={deltaOf(
-									steps[steps.length - 1]?.shareOfStart ?? 0,
-									previousFinalShare,
-								)}
+								delta={deltaOf(goal?.shareOfStart ?? 0, previousFinalShare)}
 							/>
 						)}
 					</div>

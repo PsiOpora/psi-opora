@@ -11,13 +11,22 @@ import { formatDateParam } from "@/lib/analytics/date-range";
 
 export const dynamic = "force-dynamic";
 
-const VALID_FLOWS = ["consult", "guide", "-"] as const;
+const VALID_FLOWS = [
+	"consult",
+	"free_group",
+	"paid_group",
+	"guide",
+	"book",
+	"-",
+] as const;
 const VALID_REASONS = [
 	"declined",
 	"phone_skipped",
 	"phone_invalid_exhausted",
 	"phone_invalid",
+	"email_skipped",
 	"email_invalid",
+	"consent_revoked",
 	"timeout",
 	"blocked",
 	"send_failed",

@@ -70,6 +70,9 @@ export function resolveDisorderIds(campaign: string | undefined): string[] {
 /** Короткая метка ветки сценария для заголовка сделки — видна в канбане без открытия карточки. */
 function buildFlowLabel(data: DealData): string | undefined {
 	if (data.flow === "consult") return "Консультация";
+	if (data.flow === "free_group") return "Бесплатная группа";
+	if (data.flow === "paid_group") return "Платная группа";
+	if (data.flow === "book") return "Книга";
 	if (data.flow === "guide") {
 		const details = [
 			data.audience && AUDIENCE_LABELS[data.audience],

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { dbQueryMocks } from "../../tests/db-queries-mock";
 
 interface SettingsRow {
 	counterId: string | null;
@@ -23,6 +24,7 @@ const saveYandexMetrikaMessengerVisitor = mock(
 	) => {},
 );
 mock.module("@psi-opora/db/queries", () => ({
+	...dbQueryMocks,
 	getYandexMetrikaSettings,
 	saveYandexMetrikaMessengerVisitor,
 }));

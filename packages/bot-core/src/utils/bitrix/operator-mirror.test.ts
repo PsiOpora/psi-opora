@@ -1,12 +1,16 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
+import { dbQueryMocks } from "../../../tests/db-queries-mock";
 import type { RedisClient } from "../../storage/redis";
-import { mirrorOperatorMessageToOpenLine } from "./openline";
-import {
+import type { OperatorMirrorEcho } from "./operator-mirror";
+
+mock.module("@psi-opora/db/queries", () => ({ ...dbQueryMocks }));
+
+const { mirrorOperatorMessageToOpenLine } = await import("./openline");
+const {
 	consumeOperatorMirrorEcho,
 	enqueueOperatorMirrorEcho,
-	type OperatorMirrorEcho,
 	operatorMirrorEchoKey,
-} from "./operator-mirror";
+} = await import("./operator-mirror");
 
 const echo: OperatorMirrorEcho = {
 	connectorId: "psiopora_max_bot",

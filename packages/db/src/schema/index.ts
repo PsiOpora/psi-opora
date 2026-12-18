@@ -17,6 +17,7 @@ export * from "./broadcast";
 export * from "./client-identity-links";
 export * from "./client-merge-dismissals";
 export * from "./client-notes";
+export * from "./consent-events";
 export * from "./deal-dictionaries";
 export * from "./deal-stage-history";
 export * from "./deals";

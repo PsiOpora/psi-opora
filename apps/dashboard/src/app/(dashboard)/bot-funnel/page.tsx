@@ -81,13 +81,14 @@ function clientsHref(params: {
 	return `/bot-funnel/clients?${search.toString()}`;
 }
 
-/** Доля от старта последнего шага ветки — для дельты "к предыдущему периоду". */
+/** Доля от старта целевого действия ветки — для дельты "к предыдущему периоду". */
 function finalShareOf(
 	flows: BotFunnelFlowStats[],
 	flow: string,
 ): number | undefined {
-	const steps = flows.find((f) => f.flow === flow)?.steps;
-	return steps?.[steps.length - 1]?.shareOfStart;
+	const stats = flows.find((f) => f.flow === flow);
+	return stats?.steps.find((step) => step.step === stats.goalStep)
+		?.shareOfStart;
 }
 
 export default function BotFunnelPage() {
@@ -275,13 +276,15 @@ function BotFunnelPageContent() {
 						<div>
 							<CardTitle>Воронка бота</CardTitle>
 							<CardDescription>
-								Путь пользователя от запуска бота до заявки в CRM за выбранный
-								период, отдельно по веткам «Консультация» и «Гайд» — после
-								/start пользователь выбирает одну из них, поэтому шаги одной
-								ветки не сравнимы с шагами другой. Число на каждом шаге —
-								уникальные пользователи мессенджера (по их ID): если один и тот
-								же человек несколько раз нажал /start, он всё равно посчитан
-								один раз. Клик по числу открывает список этих клиентов.
+								Путь пользователя от запуска бота до целевого действия за
+								выбранный период, отдельно по веткам консультации, бесплатной и
+								платной группы, гайда и книги. Анкетные вопросы зависят от уже
+								известных CRM данных, поэтому не считаются обязательными
+								ступенями воронки; для открытых материалов цель — сама выдача по
+								клику. Общая конверсия считается до целевого действия, а ответ
+								на рекламное согласие показан как пост-флоу. Число на каждом
+								шаге — уникальные пользователи мессенджера (по их ID). Клик по
+								числу открывает список этих клиентов.
 							</CardDescription>
 						</div>
 						{includeTestToggle}
@@ -307,6 +310,7 @@ function BotFunnelPageContent() {
 										key={flow.flow}
 										title={flow.label}
 										steps={flow.steps}
+										goalStep={flow.goalStep}
 										stepHref={(step) =>
 											clientsHref({
 												step: step.step,

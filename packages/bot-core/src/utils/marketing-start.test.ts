@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { type FindMarketingCampaign, matchMarketingStart } from "./marketing-start";
+import {
+	type FindMarketingCampaign,
+	matchMarketingStart,
+} from "./marketing-start";
 
 const find: FindMarketingCampaign = async (code) =>
 	code.toLowerCase() === "free" ? { code: "FREE" } : null;

@@ -142,7 +142,14 @@ export async function startPolling<C extends Context>(
 					);
 					return;
 				}
-				await bot.handleUpdate(update);
+				try {
+					await bot.handleUpdate(update);
+				} catch (err) {
+					await redis
+						.del(`${dedupeKeyPrefix}${update.update_id}`)
+						.catch(() => {});
+					throw err;
+				}
 			},
 		},
 		async (error) => {

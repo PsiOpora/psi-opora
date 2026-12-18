@@ -11,7 +11,7 @@ import type { FunnelStep } from "@psi-opora/bot-core/funnel-steps";
 export interface BotFunnelEvent {
 	messenger: string;
 	step: FunnelStep;
-	/** "consult" | "guide" | "-" (шаг start — ветка ещё не выбрана). */
+	/** consult/free_group/paid_group/guide/book или "-" (шаг start — ветка ещё не выбрана). */
 	flow: string;
 	source: string;
 	campaign: string;
@@ -33,7 +33,10 @@ export interface BotFunnelStepStats {
 
 export const STEP_LABELS: Record<FunnelStep, string> = {
 	start: "Запустили бота (/start)",
-	consult_click: "Нажали «Записаться»",
+	consult_click: "Нажали «Бесплатная консультация»",
+	free_group_click: "Нажали «Бесплатная группа»",
+	paid_group_click: "Нажали «Платная группа»",
+	book_click: "Нажали «Фрагмент книги»",
 	consent: "Дали согласие на ПДн",
 	marketing_consent: "Ответили на согласие на рекламу",
 	name: "Оставили имя",
@@ -52,43 +55,79 @@ export const MESSENGER_LABELS: Record<string, string> = {
 	all: "Все мессенджеры",
 };
 
-export type BotFunnelFlow = "consult" | "guide";
+export type BotFunnelFlow =
+	| "consult"
+	| "free_group"
+	| "paid_group"
+	| "guide"
+	| "book";
 
 export const FLOW_LABELS: Record<BotFunnelFlow, string> = {
-	consult: "Консультация",
-	guide: "Гайд",
+	consult: "Бесплатная консультация",
+	free_group: "Бесплатная группа",
+	paid_group: "Платная группа",
+	guide: "Гайд месяца",
+	book: "Книга",
 };
 
 /**
  * Шаги каждой ветки сценария в порядке прохождения (см. packages/bot-core/src/scenario/engine.ts) —
  * считать конверсию "шаг за шагом" по объединённому списку FUNNEL_STEPS
  * нельзя: после start ветки расходятся, и шаг из одной ветки не следует за
- * шагом из другой. "start" — общий для обеих веток (выбор ветки ещё не сделан).
+ * шагом из другой. "start" — общий для всех веток (выбор ветки ещё не сделан).
  */
 export const FLOW_STEPS: Record<BotFunnelFlow, readonly FunnelStep[]> = {
-	consult: ["start", "consult_click", "consent", "name", "phone", "deal"],
-	guide: [
+	consult: [
 		"start",
-		"guide_click",
+		"consult_click",
 		"consent",
-		"category",
-		"issue",
-		"email",
-		"phone",
 		"deal",
+		"marketing_consent",
 		"subscribe",
 	],
+	free_group: [
+		"start",
+		"free_group_click",
+		"consent",
+		"deal",
+		"marketing_consent",
+		"subscribe",
+	],
+	paid_group: [
+		"start",
+		"paid_group_click",
+		"consent",
+		"deal",
+		"marketing_consent",
+		"subscribe",
+	],
+	// Открытые материалы выдаются сразу по клику: согласие на ПДн, анкета и
+	// сделка для них не требуются. Ответ на рекламное согласие — пост-флоу.
+	guide: ["start", "guide_click", "marketing_consent", "subscribe"],
+	book: ["start", "book_click", "marketing_consent", "subscribe"],
+};
+
+/** Целевое действие ветки. После него идёт только необязательный вопрос о
+ * рекламных сообщениях, поэтому итоговую конверсию считаем именно до цели. */
+export const FLOW_GOAL_STEPS: Record<BotFunnelFlow, FunnelStep> = {
+	consult: "deal",
+	free_group: "deal",
+	paid_group: "deal",
+	guide: "guide_click",
+	book: "book_click",
 };
 
 /** Человекочитаемые причины, по которым пользователь не пошёл дальше шага —
  * см. reason в bot_funnel_user_steps / packages/bot-core/src/scenario/engine.ts /reminders.ts. */
 export const REASON_LABELS: Record<string, string> = {
 	declined: "Отказался от согласия на обработку ПДн",
-	phone_skipped: "Пропустил вопрос о телефоне",
-	phone_invalid_exhausted: "Не смог продиктовать телефон (3 неверные попытки)",
-	phone_invalid: "Не смог продиктовать телефон — заявка не создана (3 попытки)",
+	phone_skipped: "Продолжил без телефона",
+	phone_invalid_exhausted: "Не смог продиктовать телефон (2 неверные попытки)",
+	phone_invalid: "Не смог продиктовать телефон — заявка не создана",
+	email_skipped: "Продолжил без email",
 	email_invalid:
 		"Не смог указать email — материал кампании не выдан (3 попытки)",
+	consent_revoked: "Отозвал согласие на обработку ПДн",
 	timeout: "Не ответил вовремя (после напоминания)",
 	blocked: "Заблокировал бота",
 	send_failed: "Не удалось отправить сообщение (ошибка мессенджера)",
@@ -129,6 +168,8 @@ function flowCascade(
 export interface BotFunnelFlowStats {
 	flow: BotFunnelFlow;
 	label: string;
+	/** Шаг целевого действия ветки — итоговая конверсия считается до него. */
+	goalStep: FunnelStep;
 	steps: BotFunnelStepStats[];
 }
 
@@ -138,6 +179,7 @@ export function funnelStepStatsByFlow(
 	return (Object.keys(FLOW_LABELS) as BotFunnelFlow[]).map((flow) => ({
 		flow,
 		label: FLOW_LABELS[flow],
+		goalStep: FLOW_GOAL_STEPS[flow],
 		steps: flowCascade(events, flow),
 	}));
 }
@@ -209,9 +251,16 @@ export function funnelBySourceCampaign(
 			rows.set(key, row);
 		}
 		if (event.step === "start") row.starts += event.count;
-		// «Кликнули» = выбрали любую из веток на старте
-		if (event.step === "consult_click" || event.step === "guide_click")
+		// «Кликнули» = выбрали любую из целевых веток на старте.
+		if (
+			event.step === "consult_click" ||
+			event.step === "free_group_click" ||
+			event.step === "paid_group_click" ||
+			event.step === "guide_click" ||
+			event.step === "book_click"
+		) {
 			row.clicks += event.count;
+		}
 		if (event.step === "phone") row.phones += event.count;
 		if (event.step === "deal") row.deals += event.count;
 	}

@@ -1,11 +1,12 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import type { AdTouch } from "@psi-opora/db/queries";
-import { entityKey } from "./ad-directory";
-import {
-	buildAttribution,
-	collectEntityRefs,
-	formatClickPosition,
-} from "./build";
+import { dbQueryMocks } from "../../../tests/db-queries-mock";
+
+mock.module("@psi-opora/db/queries", () => ({ ...dbQueryMocks }));
+
+const { entityKey } = await import("./ad-directory");
+const { buildAttribution, collectEntityRefs, formatClickPosition } =
+	await import("./build");
 
 function touch(overrides: Partial<AdTouch>): AdTouch {
 	return {

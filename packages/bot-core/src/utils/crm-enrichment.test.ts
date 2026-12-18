@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { dbQueryMocks } from "../../tests/db-queries-mock";
 
 const generateObject = mock(() =>
 	Promise.resolve({
@@ -42,6 +43,7 @@ let crmLink: {
 } | null = { contactId: "7624", dealId: "5336" };
 const getBitrixCrmLink = mock(() => Promise.resolve(crmLink));
 mock.module("@psi-opora/db/queries", () => ({
+	...dbQueryMocks,
 	getBitrixCrmLink,
 	getYandexMetrikaSettings: () => Promise.resolve(null),
 }));

@@ -1,9 +1,9 @@
 /**
  * Шаги воронки бота в порядке прохождения сценария.
- * После start пользователь идёт одной из двух веток:
- * консультация (consult_click → consent → name → phone → deal) или
- * гайд (guide_click → consent → category → issue → email → phone → deal → subscribe).
- * Конверсии между шагами разных веток читаются с поправкой на ветвление.
+ * После start пользователь идёт одной из целевых веток:
+ * консультация, бесплатная/платная группа, книга или гайд. У старых
+ * кампаний гайда остаются шаги category/issue/email. Конверсии между шагами
+ * разных веток читаются с поправкой на ветвление.
  *
  * Вынесено в отдельный файл без серверных зависимостей (ioredis, db), чтобы
  * его можно было импортировать из клиентского кода (см. exports."./funnel-steps"
@@ -12,10 +12,13 @@
 export const FUNNEL_STEPS = [
 	"start",
 	"consult_click",
+	"free_group_click",
+	"paid_group_click",
+	"guide_click",
+	"book_click",
 	"consent",
 	"marketing_consent",
 	"name",
-	"guide_click",
 	"category",
 	"issue",
 	"email",
