@@ -82,9 +82,12 @@ function asId(value: unknown): string | null {
 	return null;
 }
 
+const MAX_UINT64_ID = (1n << 64n) - 1n;
+
 function toProtocolId(value: string, label: string): number | bigint {
 	if (!/^\d+$/.test(value)) throw new Error(`Некорректный ${label} MAX`);
 	const bigint = BigInt(value);
+	if (bigint > MAX_UINT64_ID) throw new Error(`Некорректный ${label} MAX`);
 	return bigint <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(bigint) : bigint;
 }
 

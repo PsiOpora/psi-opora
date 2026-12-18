@@ -95,6 +95,15 @@ describe("encodeFrame", () => {
 		});
 	});
 
+	test("не усекает bigint вне диапазона MessagePack int64/uint64", () => {
+		expect(() =>
+			encodeFrame({ cmd: 0, seq: 1, opcode: 66 }, { messageIds: [1n << 64n] }),
+		).toThrow(/вне диапазона/);
+		expect(() =>
+			encodeFrame({ cmd: 0, seq: 1, opcode: 64 }, { cid: -(1n << 63n) - 1n }),
+		).toThrow(/вне диапазона/);
+	});
+
 	test("не меняет wire-формат пейлоадов без bigint", () => {
 		const payload = {
 			chatId: 9_000_000_000_004,

@@ -77,7 +77,16 @@ export function encodeFrame(
 	return Buffer.concat([headerBuf, body]);
 }
 
+const MAX_MSGPACK_UINT64 = (1n << 64n) - 1n;
+const MIN_MSGPACK_INT64 = -(1n << 63n);
+
 function prepareIntegersForBigInt64(value: unknown): unknown {
+	if (typeof value === "bigint") {
+		if (value > MAX_MSGPACK_UINT64 || value < MIN_MSGPACK_INT64) {
+			throw new Error("bigint вне диапазона MessagePack int64/uint64");
+		}
+		return value;
+	}
 	if (
 		typeof value === "number" &&
 		Number.isSafeInteger(value) &&

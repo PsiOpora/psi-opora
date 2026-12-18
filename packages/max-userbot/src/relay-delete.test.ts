@@ -34,6 +34,25 @@ describe("deleteUserbotMessage", () => {
 			},
 		]);
 	});
+
+	test("принимает максимальный uint64", async () => {
+		const { client, requests } = captureClient();
+
+		await deleteUserbotMessage(client, "9000000000004", "18446744073709551615");
+
+		expect(requests[0]?.payload.messageIds).toEqual([
+			18_446_744_073_709_551_615n,
+		]);
+	});
+
+	test("отклоняет ID больше uint64 до запроса", async () => {
+		const { client, requests } = captureClient();
+
+		await expect(
+			deleteUserbotMessage(client, "9000000000004", "18446744073709551616"),
+		).rejects.toThrow("Некорректный messageId MAX");
+		expect(requests).toEqual([]);
+	});
 });
 
 describe("deleteUserbotMessages", () => {
@@ -44,6 +63,18 @@ describe("deleteUserbotMessages", () => {
 			"117806853762062226",
 		]);
 
+		expect(requests[0]?.payload.messageIds).toEqual([117_806_853_762_062_226n]);
+	});
+
+	test("отбрасывает ID больше uint64 до формирования запроса", async () => {
+		const { client, requests } = captureClient();
+
+		const result = await deleteUserbotMessages(client, "9000000000004", [
+			"117806853762062226",
+			"18446744073709551616",
+		]);
+
+		expect(result).toBe(true);
 		expect(requests[0]?.payload.messageIds).toEqual([117_806_853_762_062_226n]);
 	});
 });
