@@ -64,14 +64,41 @@ export function encodeFrame(
 	header: { cmd: FrameCommand; seq: number; opcode: number },
 	payload: Record<string, unknown>,
 ): Buffer {
-	// Не включаем useBigInt64 для кодирования обычных JS number. У msgpack
-	// эта опция неожиданно переводит безопасные целые больше uint32 (например
-	// `cid: Date.now()` в MSG_SEND, см. relay.ts) в float64. MAX валидирует это
-	// поле как целое и отвечает proto.payload / "Expected number". Без опции
-	// библиотека кодирует такой timestamp корректным MessagePack uint64.
-	const body = Buffer.from(encode(payload));
+	// useBigInt64 нужен для точной передачи bigint-ID MAX, но с этой опцией
+	// msgpack переводит обычные JS number больше uint32 (например
+	// `cid: Date.now()` в MSG_SEND, см. relay.ts) в float64. Поэтому заранее
+	// переводим в bigint только такие целые number: маленькие числа остаются
+	// компактными MessagePack integer, а bigint/большие timestamp уходят
+	// точным int64/uint64.
+	const body = Buffer.from(
+		encode(prepareIntegersForBigInt64(payload), { useBigInt64: true }),
+	);
 	const headerBuf = encodeHeader({ ...header, payloadLength: body.length });
 	return Buffer.concat([headerBuf, body]);
+}
+
+function prepareIntegersForBigInt64(value: unknown): unknown {
+	if (
+		typeof value === "number" &&
+		Number.isSafeInteger(value) &&
+		(value >= 0x1_0000_0000 || value < -0x8000_0000)
+	) {
+		return BigInt(value);
+	}
+	if (Array.isArray(value)) return value.map(prepareIntegersForBigInt64);
+	if (
+		value === null ||
+		typeof value !== "object" ||
+		value instanceof Uint8Array
+	) {
+		return value;
+	}
+	return Object.fromEntries(
+		Object.entries(value as Record<string, unknown>).map(([key, item]) => [
+			key,
+			prepareIntegersForBigInt64(item),
+		]),
+	);
 }
 
 /**

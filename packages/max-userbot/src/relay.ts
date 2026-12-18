@@ -263,7 +263,7 @@ export async function deleteUserbotMessage(
 ): Promise<void> {
 	await client.request(OPCODE.MSG_DELETE, {
 		chatId: toProtocolId(chatId, "chatId"),
-		messageIds: [externalId],
+		messageIds: [toProtocolId(externalId, "messageId")],
 		forMe: deleteForMe,
 	});
 }
@@ -928,13 +928,12 @@ export async function deleteUserbotMessages(
 	const ids = messageIds
 		.map((id) => {
 			try {
-				const parsed = toProtocolId(id, "messageId");
-				return typeof parsed === "number" ? parsed : Number(parsed);
+				return toProtocolId(id, "messageId");
 			} catch {
 				return null;
 			}
 		})
-		.filter((id): id is number => id !== null);
+		.filter((id): id is number | bigint => id !== null);
 
 	if (ids.length === 0) return false;
 

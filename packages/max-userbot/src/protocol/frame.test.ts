@@ -77,6 +77,58 @@ describe("encodeFrame", () => {
 		expect(typeof decoded.clientSessionId).toBe("bigint");
 		expect(decoded.clientSessionId).toBe(BigInt(clientSessionId));
 	});
+
+	test("кодирует bigint-ID сообщения точным uint64", () => {
+		const messageId = 117_806_853_762_062_226n;
+		const frame = encodeFrame(
+			{ cmd: 0, seq: 1, opcode: 66 },
+			{ messageIds: [messageId] },
+		);
+		const header = decodeHeader(frame);
+		const body = frame.subarray(
+			HEADER_LENGTH,
+			HEADER_LENGTH + header.payloadLength,
+		);
+
+		expect(decode(body, { useBigInt64: true })).toEqual({
+			messageIds: [messageId],
+		});
+	});
+
+	test("не меняет wire-формат пейлоадов без bigint", () => {
+		const payload = {
+			chatId: 9_000_000_000_004,
+			message: {
+				cid: -1_700_000_000_000,
+				text: "x",
+				elements: [],
+			},
+			count: 1,
+			mode: Uint8Array.from([1, 2, 3]),
+		};
+		const frame = encodeFrame({ cmd: 0, seq: 1, opcode: 64 }, payload);
+		const header = decodeHeader(frame);
+		const body = frame.subarray(
+			HEADER_LENGTH,
+			HEADER_LENGTH + header.payloadLength,
+		);
+
+		expect(body).toEqual(Buffer.from(encode(payload)));
+	});
+
+	test("кодирует отрицательный cid точным int64, а не float64", () => {
+		const cid = -1_700_000_000_000;
+		const frame = encodeFrame({ cmd: 0, seq: 1, opcode: 64 }, { cid });
+		const header = decodeHeader(frame);
+		const body = frame.subarray(
+			HEADER_LENGTH,
+			HEADER_LENGTH + header.payloadLength,
+		);
+		const decoded = decode(body, { useBigInt64: true }) as { cid: bigint };
+
+		expect(typeof decoded.cid).toBe("bigint");
+		expect(decoded.cid).toBe(BigInt(cid));
+	});
 });
 
 describe("decodePayload", () => {
