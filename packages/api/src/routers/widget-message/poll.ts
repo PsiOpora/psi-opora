@@ -44,7 +44,11 @@ export const poll = bitrixProcedure
 							)
 						).flat();
 						return rows.map((row) =>
-							toWidgetHistoryItem(row, channel.messenger),
+							toWidgetHistoryItem(
+								row,
+								channel.messenger,
+								context.bitrixSession.userId,
+							),
 						);
 					}),
 				);

@@ -187,14 +187,15 @@ export function createAvatarUrl(
 	return new URL(path, env.APP_URL).toString();
 }
 
-/** Общий маппинг строки bot_messages → ClientMessageItem для thread.ts/poll.ts.
- * mediaUrl строится на лету по id сообщения — сырой S3-ключ наружу не отдаётся. */
-export function toClientMessageItem(
+/** Может ли текущий оператор отозвать это сообщение у клиента — общая логика
+ * инбокса «Клиенты» (toClientMessageItem) и вкладки CRM «Мессенджер»
+ * (toWidgetHistoryItem): только своё исходящее, с внешним ID, в пределах
+ * окна удаления конкретного мессенджера. Сервер при удалении проверяет то же
+ * самое через getDeletableBotMessage — флаг нужен лишь для показа кнопки. */
+export function canDeleteBotMessage(
 	row: BotMessage,
 	currentOperatorId?: string,
-): ClientMessageItem {
-	const mediaUrl =
-		!row.deletedAt && row.mediaS3Key ? signedMediaUrl(row.id) : undefined;
+): boolean {
 	const ownedByCurrentOperator =
 		row.operatorId === currentOperatorId ||
 		(row.operatorId === null &&
@@ -212,6 +213,29 @@ export function toClientMessageItem(
 		row.messenger !== "telegram-personal" ||
 		Boolean(row.externalChatId) ||
 		/^\d+$/.test(row.userId);
+	return (
+		!row.deletedAt &&
+		row.direction === "out" &&
+		ownedByCurrentOperator &&
+		Boolean(row.externalId) &&
+		isSupportedMessenger &&
+		isWithinTelegramDeleteWindow &&
+		hasTelegramPersonalTarget
+	);
+}
+
+/** Общий маппинг строки bot_messages → ClientMessageItem для thread.ts/poll.ts.
+ * mediaUrl строится на лету по id сообщения — сырой S3-ключ наружу не отдаётся. */
+export function toClientMessageItem(
+	row: BotMessage,
+	currentOperatorId?: string,
+): ClientMessageItem {
+	const mediaUrl =
+		!row.deletedAt && row.mediaS3Key ? signedMediaUrl(row.id) : undefined;
+	const ownedByCurrentOperator =
+		row.operatorId === currentOperatorId ||
+		(row.operatorId === null &&
+			(row.source === "widget" || row.source === "reminder"));
 	return {
 		id: row.id,
 		direction: row.direction as "in" | "out",
@@ -233,14 +257,7 @@ export function toClientMessageItem(
 			(row.messenger === "telegram" ||
 				(row.messenger === "max" &&
 					Date.now() - row.createdAt.getTime() < 7 * 24 * 60 * 60 * 1000)),
-		canDelete:
-			!row.deletedAt &&
-			row.direction === "out" &&
-			ownedByCurrentOperator &&
-			Boolean(row.externalId) &&
-			isSupportedMessenger &&
-			isWithinTelegramDeleteWindow &&
-			hasTelegramPersonalTarget,
+		canDelete: canDeleteBotMessage(row, currentOperatorId),
 		kind: row.kind as "text" | "voice" | "image" | "file",
 		mediaUrl,
 		mediaMimeType: row.mediaMimeType,

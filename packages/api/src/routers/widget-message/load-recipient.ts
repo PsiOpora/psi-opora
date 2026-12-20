@@ -33,7 +33,11 @@ export const loadRecipient = bitrixProcedure
 						? `У контакта только Telegram-username (@${contact.telegramUsername}). Бот может писать лишь тем, кто сам открывал диалог с ботом — нужен числовой ID.`
 						: undefined;
 
-				const history = await loadHistory(contact.channels);
+				const history = await loadHistory(
+					contact.channels,
+					undefined,
+					context.bitrixSession.userId,
+				);
 
 				return {
 					recipient: {

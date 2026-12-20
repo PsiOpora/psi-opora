@@ -67,6 +67,13 @@ export interface WidgetHistoryItem {
 	status: string;
 	/** ISO-строка — Date не сериализуется через границу server action. */
 	createdAt: string;
+	/** Когда сообщение отозвано — текст в `text` уже заменён заглушкой,
+	 * флаг нужен фронту для стиля (курсив) и скрытия действий. */
+	deletedAt?: string | null;
+	/** Можно ли текущему оператору отозвать сообщение у клиента — см.
+	 * canDeleteBotMessage в routers/messages/types.ts (та же логика, что в
+	 * инбоксе «Клиенты»). */
+	canDelete?: boolean;
 }
 
 export interface WidgetRecipient {

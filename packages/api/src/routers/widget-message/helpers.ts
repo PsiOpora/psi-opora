@@ -36,7 +36,7 @@ import {
 	type RawContact,
 } from "../../broadcast-send";
 import { downloadOutboundAttachment } from "../../message-attachment-storage";
-import { signedMediaUrl } from "../messages/types";
+import { canDeleteBotMessage, signedMediaUrl } from "../messages/types";
 import type {
 	WidgetChannel,
 	WidgetEntity,
@@ -240,10 +240,12 @@ export const HISTORY_LIMIT = 30;
 
 /** Строка журнала → элемент истории вкладки. Медиа раздаются по подписанной
  * ссылке на лету (сырой S3-ключ наружу не уходит), удалённое сообщение
- * показывается заглушкой, как в едином инбоксе. */
+ * показывается заглушкой, как в едином инбоксе. currentOperatorId нужен для
+ * canDelete — кнопку отзыва видит только автор сообщения (как в инбоксе). */
 export function toWidgetHistoryItem(
 	row: BotMessage,
 	messenger: WidgetMessenger,
+	currentOperatorId?: string,
 ): WidgetHistoryItem {
 	const hasMedia = !row.deletedAt && Boolean(row.mediaS3Key);
 	return {
@@ -261,6 +263,8 @@ export function toWidgetHistoryItem(
 		operatorName: row.operatorName,
 		status: row.status,
 		createdAt: row.createdAt.toISOString(),
+		deletedAt: row.deletedAt?.toISOString() ?? null,
+		canDelete: canDeleteBotMessage(row, currentOperatorId),
 	};
 }
 
@@ -286,6 +290,7 @@ function channelDialogs(
 export async function loadHistory(
 	channels: WidgetChannel[],
 	before?: Date,
+	currentOperatorId?: string,
 ): Promise<{ items: WidgetHistoryItem[]; hasMore: boolean }> {
 	let anyFull = false;
 	const perDialog = await Promise.all(
@@ -306,7 +311,9 @@ export async function loadHistory(
 					)
 			).catch(() => []);
 			if (rows.length >= HISTORY_LIMIT) anyFull = true;
-			return rows.map((row) => toWidgetHistoryItem(row, channel.messenger));
+			return rows.map((row) =>
+				toWidgetHistoryItem(row, channel.messenger, currentOperatorId),
+			);
 		}),
 	);
 	const merged = perDialog
@@ -324,6 +331,7 @@ const SEARCH_LIMIT = 50;
 export async function searchHistory(
 	channels: WidgetChannel[],
 	query: string,
+	currentOperatorId?: string,
 ): Promise<WidgetHistoryItem[]> {
 	const perDialog = await Promise.all(
 		channelDialogs(channels).map(async ({ channel, userId }) => {
@@ -334,7 +342,9 @@ export async function searchHistory(
 				SEARCH_LIMIT,
 				channel.connectorId,
 			).catch(() => []);
-			return rows.map((row) => toWidgetHistoryItem(row, channel.messenger));
+			return rows.map((row) =>
+				toWidgetHistoryItem(row, channel.messenger, currentOperatorId),
+			);
 		}),
 	);
 	return perDialog

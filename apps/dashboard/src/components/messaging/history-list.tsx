@@ -13,6 +13,7 @@ import {
 	MessageSquareTextIcon,
 	QuoteIcon,
 	RotateCcwIcon,
+	Trash2Icon,
 } from "lucide-react";
 import {
 	useCallback,
@@ -227,6 +228,8 @@ export interface HistoryListProps {
 	retriedIds?: ReadonlySet<string>;
 	/** Процитировать сообщение в поле ввода. */
 	onQuote?: (item: HistoryEntry) => void;
+	/** Отозвать исходящее сообщение у клиента (см. canDelete на элементе). */
+	onDelete?: (item: HistoryEntry) => void;
 	/** id первого непрочитанного входящего — над ним рисуется разделитель. */
 	unreadFromId?: string | null;
 	/** Прокрутить к сообщению и подсветить (nonce позволяет повторить тот же id). */
@@ -241,6 +244,7 @@ export function HistoryList({
 	onRetry,
 	retriedIds,
 	onQuote,
+	onDelete,
 	unreadFromId,
 	focusRequest,
 }: HistoryListProps) {
@@ -510,6 +514,7 @@ export function HistoryList({
 											BUBBLE_STYLES[bubbleKind],
 											endsSeries && BUBBLE_TAIL[isOut ? "out" : "in"],
 											item.pending && "opacity-70",
+											item.deletedAt && "italic opacity-70",
 											failed && "ring-1 ring-destructive/50",
 											highlightId === item.id && "ring-2 ring-primary",
 										)}
@@ -567,18 +572,34 @@ export function HistoryList({
 											</div>
 										)}
 									</div>
-									{onQuote && item.kind === "text" && !item.pending && (
-										<Button
-											type="button"
-											variant="ghost"
-											size="icon-xs"
-											title="Процитировать в ответе"
-											aria-label="Процитировать в ответе"
-											className="shrink-0 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
-											onClick={() => onQuote(item)}
-										>
-											<QuoteIcon />
-										</Button>
+									{(onQuote || onDelete) && !item.pending && (
+										<div className="flex shrink-0 flex-col opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+											{onQuote && item.kind === "text" && !item.deletedAt && (
+												<Button
+													type="button"
+													variant="ghost"
+													size="icon-xs"
+													title="Процитировать в ответе"
+													aria-label="Процитировать в ответе"
+													onClick={() => onQuote(item)}
+												>
+													<QuoteIcon />
+												</Button>
+											)}
+											{onDelete && item.canDelete && (
+												<Button
+													type="button"
+													variant="ghost"
+													size="icon-xs"
+													title="Удалить сообщение у клиента"
+													aria-label="Удалить сообщение у клиента"
+													className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+													onClick={() => onDelete(item)}
+												>
+													<Trash2Icon />
+												</Button>
+											)}
+										</div>
 									)}
 								</div>
 							</div>

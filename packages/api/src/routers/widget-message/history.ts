@@ -26,7 +26,11 @@ export const loadOlder = bitrixProcedure.input(widgetOlderSchema).handler(
 		});
 		if ("error" in resolved) return { error: resolved.error };
 
-		const page = await loadHistory(resolved.contact.channels, before);
+		const page = await loadHistory(
+			resolved.contact.channels,
+			before,
+			context.bitrixSession.userId,
+		);
 		return { messages: page.items, hasMore: page.hasMore };
 	},
 );
@@ -46,7 +50,11 @@ export const search = bitrixProcedure
 			if ("error" in resolved) return { error: resolved.error };
 
 			return {
-				messages: await searchHistory(resolved.contact.channels, input.query),
+				messages: await searchHistory(
+					resolved.contact.channels,
+					input.query,
+					context.bitrixSession.userId,
+				),
 			};
 		},
 	);

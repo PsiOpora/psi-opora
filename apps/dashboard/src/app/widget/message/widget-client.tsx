@@ -59,6 +59,14 @@ import {
 	TemplatesPopover,
 } from "@/components/messaging/templates-popover";
 import { Button } from "@/components/ui/button";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
 import { orpc, orpcClient } from "@/lib/orpc/client";
 import {
 	channelKey,
@@ -136,6 +144,8 @@ export function MessageWidget({
 	const [cancellingScheduledId, setCancellingScheduledId] = useState<
 		string | null
 	>(null);
+	const [deleteTarget, setDeleteTarget] = useState<HistoryEntry | null>(null);
+	const [deleting, startDeleting] = useTransition();
 
 	const scheduledQuery = useQuery({
 		...orpc.scheduledMessages.listWidget.queryOptions({
@@ -460,6 +470,42 @@ export function MessageWidget({
 		});
 	};
 
+	/** Отзывает исходящее сообщение у клиента (кнопка у пузыря, как в инбоксе
+	 * «Клиенты»): сервер удаляет его в мессенджере и в открытой линии, а здесь
+	 * запись сразу заменяется заглушкой — поллинг позже подтвердит то же самое. */
+	const confirmDelete = () => {
+		if (!deleteTarget || deleting) return;
+		startDeleting(async () => {
+			const result = await orpcClient.messages.delete({
+				messageId: deleteTarget.id,
+			});
+			if (result.error || !result.message) {
+				toast.error(result.error ?? "Не удалось удалить сообщение");
+				return;
+			}
+			setHistory((prev) =>
+				prev.map((item) =>
+					item.id === deleteTarget.id
+						? {
+								...item,
+								text: "Сообщение удалено",
+								mediaUrl: undefined,
+								deletedAt:
+									result.message?.deletedAt ?? new Date().toISOString(),
+								canDelete: false,
+							}
+						: item,
+				),
+			);
+			setDeleteTarget(null);
+			if (result.warning) {
+				toast.warning(result.warning);
+			} else {
+				toast.success("Сообщение удалено у клиента");
+			}
+		});
+	};
+
 	const quoteMessage = (item: HistoryEntry) => {
 		const snippet = item.text.replace(/\s+/g, " ").trim();
 		const short =
@@ -705,6 +751,7 @@ export function MessageWidget({
 							onRetry={retryMessage}
 							retriedIds={retriedIds}
 							onQuote={quoteMessage}
+							onDelete={setDeleteTarget}
 							unreadFromId={unreadFromId}
 							focusRequest={focusRequest}
 						/>
@@ -812,6 +859,40 @@ export function MessageWidget({
 					</footer>
 				</>
 			) : null}
+
+			<Dialog
+				open={Boolean(deleteTarget)}
+				onOpenChange={(open) => {
+					if (!open && !deleting) setDeleteTarget(null);
+				}}
+			>
+				<DialogContent>
+					<DialogHeader>
+						<DialogTitle>Удалить сообщение?</DialogTitle>
+						<DialogDescription>
+							Сообщение будет отозвано у клиента и скрыто в истории. Это
+							действие нельзя отменить.
+						</DialogDescription>
+					</DialogHeader>
+					<DialogFooter>
+						<Button
+							variant="outline"
+							onClick={() => setDeleteTarget(null)}
+							disabled={deleting}
+						>
+							Отмена
+						</Button>
+						<Button
+							variant="destructive"
+							onClick={confirmDelete}
+							disabled={deleting}
+						>
+							{deleting && <Loader2Icon className="size-4 animate-spin" />}
+							Удалить
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
 		</div>
 	);
 }
