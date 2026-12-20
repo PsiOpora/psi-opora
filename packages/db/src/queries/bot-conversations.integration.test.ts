@@ -18,6 +18,7 @@ import {
 } from "./bot-conversations";
 import {
 	botMessageExistsByExternalId,
+	hasManualOperatorReply,
 	listAllBotMessagesForGroup,
 	listBotMessagesSinceForGroup,
 } from "./bot-messages";
@@ -66,6 +67,30 @@ describe.skipIf(!url)("conversation deletion (PostgreSQL)", () => {
 		await client`DROP SCHEMA ${client(schema)} CASCADE`;
 		await client.end();
 	});
+
+	test.each([
+		{ source: "operator", status: "failed", expected: false },
+		{ source: "operator", status: "queued", expected: false },
+		{ source: "operator", status: "sent", expected: true },
+		{ source: "operator", status: "delivered", expected: true },
+		{ source: "operator", status: "read", expected: true },
+		{ source: "widget", status: "sent", expected: true },
+	])(
+		"reports a manual reply for $source/$status: $expected",
+		async ({ source, status, expected }) => {
+			await db.insert(botMessages).values({
+				id: "only-reply",
+				messenger: "telegram",
+				userId: "1",
+				direction: "out",
+				source,
+				status,
+				text: "message",
+			});
+
+			expect(await hasManualOperatorReply(db, "telegram", "1")).toBe(expected);
+		},
+	);
 
 	test("matches a Telegram message ID only within its canonical or legacy chat", async () => {
 		const message = {

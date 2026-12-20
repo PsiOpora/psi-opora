@@ -194,6 +194,7 @@ export {
 	type BotMessageDirection,
 	type BotMessageLogEntry,
 	type BotMessageSource,
+	hasManualOperatorConversation,
 	logBotMessage,
 } from "./utils/message-log";
 export { isBotBlockedError } from "./utils/messenger-errors";

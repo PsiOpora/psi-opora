@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from "bun:test";
+import { beforeEach, describe, expect, mock, test } from "bun:test";
 import type { Update } from "@maxhub/max-bot-api/types";
 import type { ConsultationSession, StorageAdapter } from "@psi-opora/bot-core";
 import { dbQueryMocks } from "@psi-opora/bot-core/test-mocks";
@@ -6,6 +6,8 @@ import { dbQueryMocks } from "@psi-opora/bot-core/test-mocks";
 const saveYandexMetrikaMessengerVisitor = mock(
 	async (..._args: unknown[]) => {},
 );
+let manualOperatorReply = false;
+const hasManualOperatorReply = mock(() => Promise.resolve(manualOperatorReply));
 
 // Keep database-backed side effects out of this handler test. The MAX adapter
 // imports the same scenario graph as the Telegram bot, so all statically
@@ -14,6 +16,7 @@ const getBitrixCrmLink = mock((): Promise<null> => Promise.resolve(null));
 mock.module("@psi-opora/db/queries", () => ({
 	...dbQueryMocks,
 	insertBotMessage: () => Promise.resolve(null),
+	hasManualOperatorReply,
 	getBitrixCrmLink,
 	getBotTextsRecord: () => Promise.resolve({}),
 	getBotConnector: () => Promise.resolve(null),
@@ -59,6 +62,11 @@ mock.module("./avatar-storage.js", () => ({
 
 const { AppContext, createMaxBot } = await import("./bot");
 const { DEFAULT_SCENARIO_TEXTS: t } = await import("@psi-opora/bot-core");
+
+beforeEach(() => {
+	manualOperatorReply = false;
+	hasManualOperatorReply.mockClear();
+});
 
 const user = {
 	user_id: 100,
@@ -117,6 +125,29 @@ function callbackUpdate(
 async function dispatch(bot: ReturnType<typeof createMaxBot>, update: Update) {
 	const ctx = new AppContext(update, bot.api);
 	await bot.middleware()(ctx, () => Promise.resolve());
+}
+
+function textUpdate(text: string, timestamp = 1): Update {
+	return {
+		update_type: "message_created",
+		timestamp,
+		message: {
+			sender: user,
+			timestamp,
+			recipient: {
+				chat_id: 100,
+				chat_type: "dialog",
+				user_id: 100,
+				post_id: null,
+			},
+			body: {
+				mid: `text-${timestamp}`,
+				seq: timestamp,
+				text,
+				attachments: null,
+			},
+		},
+	};
 }
 
 describe("MAX-бот: кнопки сценария", () => {
@@ -198,6 +229,38 @@ describe("MAX-бот: кнопки сценария", () => {
 			}
 		},
 	);
+
+	test("без ручной переписки отправляет уведомление о передаче оператору", async () => {
+		const sessions = new Map<string, ConsultationSession>();
+		const { bot, sent } = makeBotWithSessions(sessions, {
+			mirrorToOpenLine: async () => true,
+			analyze: () => {},
+			waitForOpenLine: async () => {},
+			drain: async () => {},
+		});
+
+		await dispatch(bot, textUpdate("Не смогу прийти"));
+
+		expect(sent).toEqual([t.operator_handoff]);
+		expect(hasManualOperatorReply).toHaveBeenCalledWith("max", "100");
+		expect(sessions.get("100")?.operatorMode).toBe(true);
+	});
+
+	test("не отправляет уведомление о передаче, если оператор уже писал в диалог", async () => {
+		manualOperatorReply = true;
+		const sessions = new Map<string, ConsultationSession>();
+		const { bot, sent } = makeBotWithSessions(sessions, {
+			mirrorToOpenLine: async () => true,
+			analyze: () => {},
+			waitForOpenLine: async () => {},
+			drain: async () => {},
+		});
+
+		await dispatch(bot, textUpdate("Не смогу прийти"));
+
+		expect(sent).toEqual([]);
+		expect(sessions.get("100")?.operatorMode).toBe(true);
+	});
 
 	for (const action of ["sc_consult", "start_consultation"]) {
 		test(`${action}: failed send preserves buttons and permits retry`, async () => {

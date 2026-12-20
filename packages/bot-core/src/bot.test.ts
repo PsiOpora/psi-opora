@@ -18,6 +18,8 @@ interface LoggedMessage {
 	text: string;
 }
 const insertBotMessage = mock((entry: LoggedMessage) => Promise.resolve(entry));
+let manualOperatorReply = false;
+const hasManualOperatorReply = mock(() => Promise.resolve(manualOperatorReply));
 const saveYandexMetrikaMessengerVisitor = mock(
 	async (..._args: unknown[]) => {},
 );
@@ -25,6 +27,7 @@ const getBitrixCrmLink = mock((): Promise<null> => Promise.resolve(null));
 mock.module("@psi-opora/db/queries", () => ({
 	...dbQueryMocks,
 	insertBotMessage,
+	hasManualOperatorReply,
 	getBitrixCrmLink,
 	getBotTextsRecord: () => Promise.resolve({}),
 	getBotConnector: () => Promise.resolve(null),
@@ -90,6 +93,8 @@ const { DEFAULT_SCENARIO_TEXTS: t } = await import("./scenario/texts");
 
 beforeEach(() => {
 	insertBotMessage.mockClear();
+	hasManualOperatorReply.mockClear();
+	manualOperatorReply = false;
 	getBitrixCrmLink.mockClear();
 });
 
@@ -741,6 +746,48 @@ test("BOOK_VK остаётся кампанией, book — целевой ме�
 	});
 	expect(await resolveBotStart("book")).toEqual({ target: { flow: "book" } });
 });
+test("без ручной переписки отправляет уведомление о передаче оператору", async () => {
+	let stored: ConsultationSession = { step: "name" };
+	const { bot, sent } = makeBot(
+		{
+			read: () => stored,
+			write: (_, value) => {
+				stored = value;
+			},
+			delete: () => {},
+		},
+		createBotBackgroundQueue({ runTask: async () => true }),
+	);
+
+	await bot.handleUpdate(textUpdate("Не смогу прийти"));
+
+	expect(sentMessages(sent).map((call) => call.payload.text)).toEqual([
+		t.operator_handoff,
+	]);
+	expect(hasManualOperatorReply).toHaveBeenCalledWith("telegram", "100");
+	expect(stored.operatorMode).toBe(true);
+});
+
+test("не отправляет уведомление о передаче, если оператор уже писал в диалог", async () => {
+	manualOperatorReply = true;
+	let stored: ConsultationSession = { step: "name" };
+	const { bot, sent } = makeBot(
+		{
+			read: () => stored,
+			write: (_, value) => {
+				stored = value;
+			},
+			delete: () => {},
+		},
+		createBotBackgroundQueue({ runTask: async () => true }),
+	);
+
+	await bot.handleUpdate(textUpdate("Не смогу прийти"));
+
+	expect(sentMessages(sent)).toEqual([]);
+	expect(stored.operatorMode).toBe(true);
+});
+
 test("сбой уведомления не отменяет передачу оператору", async () => {
 	let stored: ConsultationSession = { step: "name" };
 	const { bot } = makeBot(

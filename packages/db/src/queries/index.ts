@@ -73,6 +73,7 @@ import {
 	getClientMessageStatsForGroup as _getClientMessageStatsForGroup,
 	getDeletableBotMessage as _getDeletableBotMessage,
 	getEditableBotMessage as _getEditableBotMessage,
+	hasManualOperatorReply as _hasManualOperatorReply,
 	insertBotMessage as _insertBotMessage,
 	listAllBotMessages as _listAllBotMessages,
 	listAllBotMessagesForGroup as _listAllBotMessagesForGroup,
@@ -350,6 +351,13 @@ export async function botMessageExistsByExternalId(
 	params: Parameters<typeof _botMessageExistsByExternalId>[1],
 ): Promise<boolean> {
 	return _botMessageExistsByExternalId(db, params);
+}
+
+export async function hasManualOperatorReply(
+	messenger: string,
+	userId: string,
+): Promise<boolean> {
+	return _hasManualOperatorReply(db, messenger, userId);
 }
 
 export async function updateBotMessageStatus(

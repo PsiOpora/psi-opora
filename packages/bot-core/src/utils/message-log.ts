@@ -1,4 +1,7 @@
-import { insertBotMessage } from "@psi-opora/db/queries";
+import {
+	hasManualOperatorReply,
+	insertBotMessage,
+} from "@psi-opora/db/queries";
 import { DB_TIMEOUT_MS, withTimeout } from "./timeout";
 
 export type BotMessageDirection = "in" | "out";
@@ -61,5 +64,23 @@ export async function logBotMessage(
 			error.stack ?? "",
 		);
 		return undefined;
+	}
+}
+
+export async function hasManualOperatorConversation(
+	messenger: string,
+	userId: string,
+): Promise<boolean> {
+	try {
+		return await withTimeout(
+			hasManualOperatorReply(messenger, userId),
+			DB_TIMEOUT_MS,
+			"manual operator conversation",
+		);
+	} catch (err) {
+		console.error(
+			`[operator] не удалось проверить ручную переписку: ${(err as Error).message}`,
+		);
+		return false;
 	}
 }

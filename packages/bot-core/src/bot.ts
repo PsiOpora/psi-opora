@@ -46,7 +46,10 @@ import {
 import { enrichCrmFromClientMessage } from "./utils/crm-enrichment";
 import { describeError, isGrammyNetworkError } from "./utils/describe-error";
 import { withUserLock } from "./utils/lock";
-import { logBotMessage } from "./utils/message-log";
+import {
+	hasManualOperatorConversation,
+	logBotMessage,
+} from "./utils/message-log";
 import {
 	handleStageConsentClick,
 	parseStageConsentPayload,
@@ -952,6 +955,10 @@ export function createBot({
 		// доставки в Открытую линию, а не просто после постановки в фон.
 		const handoffToOperator = async () => {
 			if (ctx.session.operatorMode) return;
+			if (await hasManualOperatorConversation("telegram", String(from.id))) {
+				ctx.session.operatorMode = true;
+				return;
+			}
 			const delivered = await withTimeout(
 				openLineDelivery,
 				16_000,
