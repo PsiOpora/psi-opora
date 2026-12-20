@@ -16,6 +16,7 @@ import {
 	formatUtmLog,
 	type GuideCampaignContext,
 	getScenarioTexts,
+	hasManualOperatorConversation,
 	handleGuideDiagnosticRequest,
 	handleStageConsentClick,
 	loadGuideCampaignContext,
@@ -1065,6 +1066,10 @@ export function createMaxBot({
 		// в Открытую линию, а не после простой постановки в фоновую очередь.
 		const handoffToOperator = async () => {
 			if (!userId || appCtx.session.operatorMode) return;
+			if (await hasManualOperatorConversation("max", String(userId))) {
+				appCtx.session.operatorMode = true;
+				return;
+			}
 			const delivered = openLineDelivery
 				? await withTimeout(
 						openLineDelivery,

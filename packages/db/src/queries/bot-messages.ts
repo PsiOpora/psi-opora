@@ -103,6 +103,29 @@ export interface BotMessageEntry {
 	createdAt?: Date;
 }
 
+export async function hasManualOperatorReply(
+	db: Database,
+	messenger: string,
+	userId: string,
+): Promise<boolean> {
+	if (!db) return false;
+	const [row] = await db
+		.select({ id: botMessages.id })
+		.from(botMessages)
+		.where(
+			and(
+				eq(botMessages.messenger, messenger),
+				eq(botMessages.userId, userId),
+				eq(botMessages.direction, "out"),
+				inArray(botMessages.source, ["widget", "operator"]),
+				isNull(botMessages.deletedAt),
+				visibleInInbox,
+			),
+		)
+		.limit(1);
+	return Boolean(row);
+}
+
 export async function insertBotMessage(
 	db: Database,
 	entry: BotMessageEntry,
