@@ -117,7 +117,13 @@ export async function hasManualOperatorReply(
 				eq(botMessages.messenger, messenger),
 				eq(botMessages.userId, userId),
 				eq(botMessages.direction, "out"),
-				inArray(botMessages.source, ["widget", "operator"]),
+				or(
+					eq(botMessages.source, "widget"),
+					and(
+						eq(botMessages.source, "operator"),
+						inArray(botMessages.status, ["sent", "delivered", "read"]),
+					),
+				),
 				isNull(botMessages.deletedAt),
 				visibleInInbox,
 			),
