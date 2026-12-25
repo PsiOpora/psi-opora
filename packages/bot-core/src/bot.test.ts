@@ -16,6 +16,10 @@ interface LoggedMessage {
 	direction: "in" | "out";
 	source: string;
 	text: string;
+	kind?: "text" | "voice" | "image" | "file";
+	mediaS3Key?: string;
+	mediaMimeType?: string;
+	mediaFileName?: string;
 }
 const insertBotMessage = mock((entry: LoggedMessage) => Promise.resolve(entry));
 let manualOperatorReply = false;
@@ -62,6 +66,7 @@ mock.module("@psi-opora/db/queries", () => ({
 				? {
 						fileUrl: "https://dash.test/api/guide-file/g1/guide.pdf",
 						fileName: "guide.pdf",
+						s3Key: "bot/guide/test-guide.pdf",
 					}
 				: null,
 		),
@@ -718,6 +723,14 @@ describe("PDF-гайд в Telegram", () => {
 				"https://dash.test/api/guide-file/g1/guide.pdf",
 			]);
 			expect(calls[1]?.args[1]).toBeInstanceOf(InputFile);
+			expect(insertBotMessage).toHaveBeenCalledWith(
+				expect.objectContaining({
+					kind: "file",
+					mediaS3Key: "bot/guide/test-guide.pdf",
+					mediaMimeType: "application/pdf",
+					mediaFileName: "guide.pdf",
+				}),
+			);
 		} finally {
 			globalThis.fetch = realFetch;
 		}

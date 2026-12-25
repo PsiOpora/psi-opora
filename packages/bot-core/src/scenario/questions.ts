@@ -174,6 +174,8 @@ export function openMaterialMessage(
 	if (flow === "guide") {
 		return {
 			text: t.guide_text,
+			guide: true,
+			guideChatOnly: true,
 			buttons: [
 				[{ label: t.btn_open_guide, url: t.guide_url }],
 				[mainMenuButton(t)],

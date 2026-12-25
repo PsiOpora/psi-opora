@@ -343,6 +343,10 @@ async function sendTelegramGuideFile(
 			direction: "out",
 			source: "scenario",
 			text: caption(guide.name),
+			kind: guide.s3Key ? "file" : "text",
+			mediaS3Key: guide.s3Key,
+			mediaMimeType: guide.s3Key ? "application/pdf" : undefined,
+			mediaFileName: guide.name,
 		});
 	} catch (err) {
 		logger.error("bot.guide_file.failed", err, {
@@ -356,6 +360,10 @@ async function sendTelegramGuideFile(
 				direction: "out",
 				source: "scenario",
 				text: caption(guide.name),
+				kind: guide.s3Key ? "file" : "text",
+				mediaS3Key: guide.s3Key,
+				mediaMimeType: guide.s3Key ? "application/pdf" : undefined,
+				mediaFileName: guide.name,
 				status: "failed",
 			});
 		}

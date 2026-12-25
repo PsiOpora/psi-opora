@@ -17,6 +17,12 @@ mock.module("@psi-opora/db/queries", () => ({
 	insertBotMessage: () => Promise.resolve(null),
 	upsertBotFunnelEvent: () => Promise.resolve(),
 	getBotTextsRecord: () => Promise.resolve({}),
+	getBotGuide: () =>
+		Promise.resolve({
+			fileUrl: "https://dash.test/api/guide-file/campaign/guide.pdf",
+			fileName: "guide.pdf",
+			s3Key: "bot/guide/campaign.pdf",
+		}),
 	markBotMessageGuideEmailSent: () => Promise.resolve(),
 	getUnisenderSettings: () => Promise.resolve(null),
 	getSmtpBzSettings: () => Promise.resolve(null),
@@ -186,4 +192,31 @@ test("заявка: ошибка CRM, блокировка рекламы, по�
 	await dispatchScenarioOutput(retry, options);
 	expect(sent).toContain(t.consult_success);
 	expect(retry.state.dealId).toBe(123);
+});
+
+test("открытый гайд не запускает email-выдачу и не ждёт комментария в сделку", async () => {
+	const out = startTargetFlow("guide", t);
+	expect(out.messages[0]).toMatchObject({
+		guide: true,
+		guideChatOnly: true,
+	});
+	if (out.messages[0]) out.messages[0].guideId = "campaign-guide";
+	const sent: Array<{
+		buttons?: Array<Array<{ label: string; url?: string }>>;
+	}> = [];
+
+	await dispatchScenarioOutput(out, {
+		...deps(async () => {}),
+		sendMessage: async (message: {
+			buttons?: Array<Array<{ label: string; url?: string }>>;
+		}) => {
+			sent.push(message);
+		},
+	});
+
+	expect(out.state.pendingGuideComment).toBeUndefined();
+	expect(out.state.pendingGuideEmailMissing).toBeUndefined();
+	expect(
+		sent[0]?.buttons?.flat().find((button) => button.url)?.url,
+	).toBe("https://dash.test/api/guide-file/campaign/guide.pdf");
 });
