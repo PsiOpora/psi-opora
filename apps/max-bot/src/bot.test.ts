@@ -13,12 +13,20 @@ const hasManualOperatorReply = mock(() => Promise.resolve(manualOperatorReply));
 // imports the same scenario graph as the Telegram bot, so all statically
 // imported query functions must be available before importing the adapter.
 const getBitrixCrmLink = mock((): Promise<null> => Promise.resolve(null));
+const insertBotMessage = mock((_entry: Record<string, unknown>) =>
+	Promise.resolve(null),
+);
 mock.module("@psi-opora/db/queries", () => ({
 	...dbQueryMocks,
-	insertBotMessage: () => Promise.resolve(null),
+	insertBotMessage,
 	hasManualOperatorReply,
 	getBitrixCrmLink,
-	getBotTextsRecord: () => Promise.resolve({}),
+	getBotTextsRecord: () =>
+		Promise.resolve({
+			guide_file_url: "https://dash.test/api/guide-file/active/test-guide.pdf",
+			guide_file_name: "test-guide.pdf",
+			guide_file_s3_key: "bot/guide/test-guide.pdf",
+		}),
 	getBotConnector: () => Promise.resolve(null),
 	getBotUserProfile: () => Promise.resolve(null),
 	getConversationMeta: () => Promise.resolve(null),
@@ -66,6 +74,7 @@ const { DEFAULT_SCENARIO_TEXTS: t } = await import("@psi-opora/bot-core");
 beforeEach(() => {
 	manualOperatorReply = false;
 	hasManualOperatorReply.mockClear();
+	insertBotMessage.mockClear();
 });
 
 const user = {
@@ -165,7 +174,7 @@ describe("MAX-бот: кнопки сценария", () => {
 		bot.api.getChat = mock(() => Promise.resolve({ icon: null })) as never;
 		bot.api.sendMessageToChat = mock((_chatId: number, text: string) => {
 			sent.push(text);
-			return Promise.resolve({});
+			return Promise.resolve({ body: { mid: `sent-${sent.length}` } });
 		}) as never;
 		bot.api.answerOnCallback = mock(() => Promise.resolve({})) as never;
 		const edits: Array<{ messageId: string; extra: Record<string, unknown> }> =
@@ -292,6 +301,51 @@ describe("MAX-бот: кнопки сценария", () => {
 			expect(edits).toHaveLength(1);
 		});
 	}
+
+	test("сбой скачивания PDF пишет одну failed-запись и не ломает диалог", async () => {
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = mock(() =>
+			Promise.resolve(new Response("missing", { status: 500 })),
+		) as never;
+		try {
+			const { bot, sent, edits } = makeBotWithSessions(new Map());
+			await dispatch(bot, botStartedUpdate());
+			await dispatch(bot, callbackUpdate("consent_agree", 1));
+			await dispatch(
+				bot,
+				callbackUpdate("sc_guide", 2, { text: null }, "guide"),
+			);
+
+			expect(sent).toContain(t.guide_text);
+			const fileEntries = insertBotMessage.mock.calls
+				.map(([entry]) => entry)
+				.filter((entry) => entry.text === "📎 test-guide.pdf");
+			expect(fileEntries).toHaveLength(1);
+			expect(fileEntries[0]).toMatchObject({
+				status: "failed",
+				kind: "file",
+				mediaS3Key: "bot/guide/test-guide.pdf",
+				mediaMimeType: "application/pdf",
+				mediaFileName: "test-guide.pdf",
+			});
+			const guideEdit = edits.find(
+				(edit) => edit.messageId === `sent-${sent.indexOf(t.guide_text) + 1}`,
+			);
+			expect(guideEdit).toBeDefined();
+			expect(guideEdit?.extra.format).toBe("markdown");
+			const attachments = (guideEdit?.extra.attachments ?? []) as Array<{
+				payload?: { buttons?: Array<Array<{ url?: string }>> };
+			}>;
+			const keyboard = attachments[0];
+			const buttonUrls = keyboard?.payload?.buttons?.flat().map((b) => b.url);
+			expect(buttonUrls).toContain(t.guide_url);
+			expect(buttonUrls).not.toContain(
+				"https://dash.test/api/guide-file/active/test-guide.pdf",
+			);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
 
 	test("после нажатия кнопки согласия кнопки убираются, ссылки сохраняются", async () => {
 		const { bot, edits } = makeBotWithSessions(new Map());

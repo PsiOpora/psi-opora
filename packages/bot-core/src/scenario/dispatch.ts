@@ -354,19 +354,35 @@ export async function dispatchScenarioOutput(
 			? await resolveGuideFile(message.guideId)
 			: null;
 		const guide = message.guideChatOnly ? null : resolvedGuide;
-		const outgoing =
-			message.guideChatOnly && resolvedGuide
-				? {
-						...message,
-						buttons: message.buttons?.map((row) =>
-							row.map((button) =>
-								button.url === deps.texts.guide_url
-									? { ...button, url: resolvedGuide.url }
-									: button,
-							),
-						),
-					}
-				: message;
+		const guideFallbackButton = message.guideChatOnly
+			? message.buttons
+					?.flat()
+					.find((button) => button.url === deps.texts.guide_url)
+			: undefined;
+		const outgoing = message.guide
+			? {
+					...message,
+					guideFile: resolvedGuide,
+					...(guideFallbackButton?.url
+						? {
+								guideFallback: {
+									label: guideFallbackButton.label,
+									url: guideFallbackButton.url,
+								},
+							}
+						: {}),
+					buttons:
+						message.guideChatOnly && resolvedGuide
+							? message.buttons?.map((row) =>
+									row.map((button) =>
+										button.url === deps.texts.guide_url
+											? { ...button, url: resolvedGuide.url }
+											: button,
+									),
+								)
+							: message.buttons,
+				}
+			: message;
 
 		// Сам PDF клиенту в чат отправляет адаптер мессенджера (message.guide):
 		// документом в Telegram, вложением в MAX.

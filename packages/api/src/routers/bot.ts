@@ -15,6 +15,7 @@ import {
 	deleteBotGuide,
 	getBotGuide,
 	getBotTextsRecord,
+	hasBotMessageWithMediaS3Key,
 	listBotGuides,
 	saveBotTexts,
 } from "@psi-opora/db/queries";
@@ -152,7 +153,9 @@ export const botRouter = router({
 			const guide = await getBotGuide(input.id);
 			if (!guide) throw new Error("Гайд не найден");
 
-			await deleteGuidePdf(guide.s3Key);
+			if (!(await hasBotMessageWithMediaS3Key(guide.s3Key))) {
+				await deleteGuidePdf(guide.s3Key);
+			}
 			await deleteBotGuide(input.id);
 
 			const record = await getBotTextsRecord();

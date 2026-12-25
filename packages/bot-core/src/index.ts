@@ -41,6 +41,7 @@ export {
 	startTargetFlow,
 	stepQuestion,
 	withFields,
+	withGuideFallbackUrl,
 	withName,
 } from "./scenario/engine";
 export {

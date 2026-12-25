@@ -16,9 +16,9 @@ import {
 	formatUtmLog,
 	type GuideCampaignContext,
 	getScenarioTexts,
-	hasManualOperatorConversation,
 	handleGuideDiagnosticRequest,
 	handleStageConsentClick,
+	hasManualOperatorConversation,
 	loadGuideCampaignContext,
 	logBotMessage,
 	logSlowUpdate,
@@ -46,6 +46,7 @@ import {
 	startTargetFlow,
 	toInlineKeyboard as toStageConsentInlineKeyboard,
 	upsertBotUserProfile,
+	withGuideFallbackUrl,
 	withSessionMigration,
 	withTimeout,
 	withUserLock,
@@ -77,21 +78,23 @@ function isChatNotFoundError(err: unknown): boolean {
 // Отправка через user_id с повторами: сразу после bot_started диалог
 // в MAX иногда ещё не успевает создаться на их стороне — 404 в первую
 // попытку, но появляется через секунду-другую.
+type SentMaxMessage = Awaited<ReturnType<AppContext["reply"]>>;
+
 async function sendToUserWithRetry(
 	ctx: AppContext,
 	userId: number,
 	text: string,
 	options?: Parameters<AppContext["reply"]>[1],
-): Promise<void> {
+): Promise<SentMaxMessage | undefined> {
 	for (let attempt = 1; attempt <= 3; attempt++) {
 		try {
-			await ctx.api.sendMessageToUser(userId, text, options);
-			return;
+			return await ctx.api.sendMessageToUser(userId, text, options);
 		} catch (err) {
 			if (!isChatNotFoundError(err) || attempt === 3) throw err;
 			await sleep(1000 * attempt);
 		}
 	}
+	return undefined;
 }
 
 // Общий хелпер: отправка ответа с fallback на user_id,
@@ -101,18 +104,16 @@ async function replyWithFallback(
 	ctx: AppContext,
 	text: string,
 	options?: Parameters<AppContext["reply"]>[1],
-): Promise<void> {
+): Promise<SentMaxMessage | undefined> {
 	const userId = ctx.user?.user_id;
 	if (!ctx.chatId && userId) {
-		await sendToUserWithRetry(ctx, userId, text, options);
-		return;
+		return await sendToUserWithRetry(ctx, userId, text, options);
 	}
 	try {
-		await ctx.reply(text, options);
+		return await ctx.reply(text, options);
 	} catch (err) {
 		if (isChatNotFoundError(err) && userId) {
-			await sendToUserWithRetry(ctx, userId, text, options);
-			return;
+			return await sendToUserWithRetry(ctx, userId, text, options);
 		}
 		throw err;
 	}
@@ -294,6 +295,31 @@ function toMaxKeyboard(message: ScenarioMessage) {
 	return Keyboard.inlineKeyboard(rows);
 }
 
+async function restoreMaxGuideFallback(
+	ctx: AppContext,
+	message: ScenarioMessage,
+	guideUrl: string,
+	sentMessage: SentMaxMessage | undefined,
+	format?: "markdown",
+): Promise<void> {
+	const messageId = sentMessage?.body?.mid;
+	if (!message.guideFallback || !messageId) return;
+	const fallbackMessage = withGuideFallbackUrl(message, guideUrl);
+	const keyboard = toMaxKeyboard(fallbackMessage);
+	if (!keyboard) return;
+	try {
+		await ctx.api.editMessage(messageId, {
+			text: fallbackMessage.text,
+			...(format ? { format } : {}),
+			attachments: [keyboard],
+		});
+	} catch (err) {
+		log(
+			`[guide] не удалось вернуть внешнюю ссылку user=${ctx.user?.user_id}: ${describeError(err)}`,
+		);
+	}
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -338,75 +364,87 @@ async function removeCallbackButtons(ctx: AppContext): Promise<void> {
 async function sendMaxGuideFile(
 	ctx: AppContext,
 	guide: { url: string; name: string; s3Key?: string },
+	onSourceFailure?: () => Promise<void>,
 ): Promise<void> {
-	const fileRes = await fetch(guide.url, {
-		signal: AbortSignal.timeout(FILE_TRANSFER_TIMEOUT_MS),
-	});
-	if (!fileRes.ok) throw new Error(`гайд недоступен: HTTP ${fileRes.status}`);
-	const bytes = await fileRes.arrayBuffer();
-
-	const upload = await ctx.api.raw.uploads.getUploadUrl({ type: "file" });
-	const form = new FormData();
-	form.append(
-		"data",
-		new Blob([bytes], { type: "application/pdf" }),
-		guide.name,
-	);
-	const uploadRes = await fetch(upload.url, {
-		method: "POST",
-		body: form,
-		signal: AbortSignal.timeout(FILE_TRANSFER_TIMEOUT_MS),
-	});
-	if (!uploadRes.ok) {
-		throw new Error(`загрузка в MAX не удалась: HTTP ${uploadRes.status}`);
-	}
-	const uploaded = (await uploadRes.json().catch(() => null)) as {
-		token?: string;
-	} | null;
-	const token = uploaded?.token ?? upload.token;
-	if (!token) throw new Error("MAX не вернул token вложения");
-
-	const attachments = [{ type: "file" as const, payload: { token } }];
 	const caption = `📎 ${guide.name}`;
-	let lastError: unknown;
-	for (let attempt = 1; attempt <= 3; attempt++) {
+	const logFileMessage = (status?: "failed") =>
+		logBotMessage({
+			messenger: "max",
+			userId: ctx.user?.user_id,
+			direction: "out",
+			source: "scenario",
+			text: caption,
+			kind: guide.s3Key ? "file" : "text",
+			mediaS3Key: guide.s3Key,
+			mediaMimeType: guide.s3Key ? "application/pdf" : undefined,
+			mediaFileName: guide.name,
+			status,
+		});
+	let failureLogged = false;
+	const logFailure = async () => {
+		if (failureLogged) return;
+		failureLogged = true;
+		await logFileMessage("failed");
+	};
+
+	try {
+		let bytes: ArrayBuffer;
 		try {
-			await replyWithFallback(ctx, caption, { attachments });
-			// Файл гайда — такое же сообщение клиенту, как текст сценария, и
-			// должен быть виден в истории диалога. PDF уже лежит в S3, поэтому
-			// в журнал кладём существующий mediaS3Key без повторной загрузки.
-			await logBotMessage({
-				messenger: "max",
-				userId: ctx.user?.user_id,
-				direction: "out",
-				source: "scenario",
-				text: caption,
-				kind: guide.s3Key ? "file" : "text",
-				mediaS3Key: guide.s3Key,
-				mediaMimeType: guide.s3Key ? "application/pdf" : undefined,
-				mediaFileName: guide.name,
+			const fileRes = await fetch(guide.url, {
+				signal: AbortSignal.timeout(FILE_TRANSFER_TIMEOUT_MS),
 			});
-			return;
+			if (!fileRes.ok)
+				throw new Error(`гайд недоступен: HTTP ${fileRes.status}`);
+			bytes = await fileRes.arrayBuffer();
 		} catch (err) {
-			lastError = err;
-			await sleep(1500);
+			await onSourceFailure?.();
+			throw err;
 		}
+
+		const upload = await ctx.api.raw.uploads.getUploadUrl({ type: "file" });
+		const form = new FormData();
+		form.append(
+			"data",
+			new Blob([bytes], { type: "application/pdf" }),
+			guide.name,
+		);
+		const uploadRes = await fetch(upload.url, {
+			method: "POST",
+			body: form,
+			signal: AbortSignal.timeout(FILE_TRANSFER_TIMEOUT_MS),
+		});
+		if (!uploadRes.ok) {
+			throw new Error(`загрузка в MAX не удалась: HTTP ${uploadRes.status}`);
+		}
+		const uploaded = (await uploadRes.json().catch(() => null)) as {
+			token?: string;
+		} | null;
+		const token = uploaded?.token ?? upload.token;
+		if (!token) throw new Error("MAX не вернул token вложения");
+
+		const attachments = [{ type: "file" as const, payload: { token } }];
+		let lastError: unknown;
+		for (let attempt = 1; attempt <= 3; attempt++) {
+			try {
+				await replyWithFallback(ctx, caption, { attachments });
+				// Файл гайда — такое же сообщение клиенту, как текст сценария, и
+				// должен быть виден в истории диалога. PDF уже лежит в S3, поэтому
+				// в журнал кладём существующий mediaS3Key без повторной загрузки.
+				await logFileMessage();
+				return;
+			} catch (err) {
+				lastError = err;
+				await sleep(1500);
+			}
+		}
+		// Текст шага клиент уже получил, а файл — нет: помечаем в истории как
+		// недоставленный, иначе пропажа гайда видна только в логах пода.
+		await logFailure();
+		throw lastError;
+	} catch (err) {
+		await logFailure();
+		throw err;
 	}
-	// Текст шага клиент уже получил, а файл — нет: помечаем в истории как
-	// недоставленный, иначе пропажа гайда видна только в логах пода.
-	await logBotMessage({
-		messenger: "max",
-		userId: ctx.user?.user_id,
-		direction: "out",
-		source: "scenario",
-		text: caption,
-		kind: guide.s3Key ? "file" : "text",
-		mediaS3Key: guide.s3Key,
-		mediaMimeType: guide.s3Key ? "application/pdf" : undefined,
-		mediaFileName: guide.name,
-		status: "failed",
-	});
-	throw lastError;
 }
 
 export type MaxBot = Bot<AppContext>;
@@ -498,14 +536,19 @@ export function createMaxBot({
 		const keyboard = toMaxKeyboard(message);
 		const attachments = keyboard ? [keyboard] : undefined;
 		const userId = ctx.user?.user_id;
+		let sentMessage: SentMaxMessage | undefined;
+		let sentFormat: "markdown" | undefined;
 		try {
 			try {
-				await replyWithFallback(ctx, message.text, {
+				sentMessage = await replyWithFallback(ctx, message.text, {
 					format: "markdown",
 					attachments,
 				});
+				sentFormat = "markdown";
 			} catch {
-				await replyWithFallback(ctx, message.text, { attachments });
+				sentMessage = await replyWithFallback(ctx, message.text, {
+					attachments,
+				});
 			}
 			logger.info("bot.scenario_message.sent", { messenger: "max", userId });
 		} catch (err) {
@@ -518,8 +561,20 @@ export function createMaxBot({
 
 		if (message.guide) {
 			try {
-				const guide = await resolveGuideFile(message.guideId);
-				if (guide) await sendMaxGuideFile(ctx, guide);
+				const guide =
+					message.guideFile === undefined
+						? await resolveGuideFile(message.guideId)
+						: message.guideFile;
+				if (guide)
+					await sendMaxGuideFile(ctx, guide, () =>
+						restoreMaxGuideFallback(
+							ctx,
+							message,
+							guide.url,
+							sentMessage,
+							sentFormat,
+						),
+					);
 			} catch (err) {
 				// Текст гайда уже отправлен — без файла диалог не ломаем
 				log(`[guide] не удалось отправить PDF в MAX: ${describeError(err)}`);

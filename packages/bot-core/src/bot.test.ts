@@ -696,6 +696,10 @@ describe("PDF-гайд в Telegram", () => {
 				if (failDocument) throw new Error("boom");
 				return { message_id: 2 };
 			},
+			editMessageReplyMarkup: async (...args: unknown[]) => {
+				calls.push({ method: "editMessageReplyMarkup", args });
+				return true;
+			},
 			// biome-ignore lint/suspicious/noExplicitAny: урезанный Api для теста
 		} as any;
 		return { api, calls };
@@ -736,19 +740,71 @@ describe("PDF-гайд в Telegram", () => {
 		}
 	});
 
+	test("при недоступности источника PDF кнопка заменяется на независимую ссылку", async () => {
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async () =>
+			new Response("missing", { status: 500 })) as typeof fetch;
+		try {
+			const directUrl = "https://dash.test/api/guide-file/active/guide.pdf";
+			const fallbackUrl = "https://guides.example.test/fallback.pdf";
+			const { api, calls } = fakeApi();
+			await sendTelegramScenarioMessage(api, 100, {
+				text: "держите гайд",
+				guide: true,
+				guideFile: {
+					url: directUrl,
+					name: "guide.pdf",
+					s3Key: "bot/guide/test-guide.pdf",
+				},
+				guideFallback: { label: "Открыть гайд", url: fallbackUrl },
+				buttons: [[{ label: "Открыть гайд", url: directUrl }]],
+			});
+
+			expect(calls.map((c) => c.method)).toEqual([
+				"sendMessage",
+				"editMessageReplyMarkup",
+			]);
+			const options = calls[1]?.args[2] as {
+				reply_markup?: { inline_keyboard?: Array<Array<{ url?: string }>> };
+			};
+			expect(options.reply_markup?.inline_keyboard?.[0]?.[0]?.url).toBe(
+				fallbackUrl,
+			);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
+
 	test("без флага guide документ не отправляется", async () => {
 		const { api, calls } = fakeApi();
 		await sendTelegramScenarioMessage(api, 100, { text: "привет" });
 		expect(calls.map((c) => c.method)).toEqual(["sendMessage"]);
 	});
 
-	test("сбой отправки файла не ломает шаг сценария", async () => {
-		const { api } = fakeApi(true);
-		await sendTelegramScenarioMessage(api, 100, {
-			text: "держите гайд",
-			guide: true,
-			guideId: "g1",
-		});
+	test("сбой отправки файла не ломает шаг сценария и сохраняет прямую кнопку", async () => {
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async () =>
+			new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]))) as typeof fetch;
+		try {
+			const directUrl = "https://dash.test/api/guide-file/active/guide.pdf";
+			const { api, calls } = fakeApi(true);
+			await sendTelegramScenarioMessage(api, 100, {
+				text: "держите гайд",
+				guide: true,
+				guideFile: { url: directUrl, name: "guide.pdf" },
+				guideFallback: {
+					label: "Открыть гайд",
+					url: "https://guides.example.test/fallback.pdf",
+				},
+				buttons: [[{ label: "Открыть гайд", url: directUrl }]],
+			});
+			expect(calls.map((c) => c.method)).toEqual([
+				"sendMessage",
+				"sendDocument",
+			]);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
 	});
 });
 

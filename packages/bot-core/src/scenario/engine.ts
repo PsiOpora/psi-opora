@@ -84,6 +84,7 @@ export {
 	type ScenarioOutput,
 	type ScenarioState,
 	type ScenarioStep,
+	withGuideFallbackUrl,
 } from "./types";
 
 const MAX_ATTEMPTS = 3;
