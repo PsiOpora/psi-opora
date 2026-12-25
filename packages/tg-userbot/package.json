@@ -22,16 +22,16 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@mtcute/core": "^0.32.4",
-    "@mtcute/node": "^0.32.4",
+    "@mtcute/core": "^0.32.9",
+    "@mtcute/node": "^0.32.9",
     "@psi-opora/bot-core": "workspace:*",
     "@psi-opora/config": "workspace:*"
   },
   "devDependencies": {
     "@psi-opora/tsconfig": "workspace:*",
-    "@types/bun": "1.4.5",
-    "@types/node": "26.6.6",
-    "tsdown": "^0.23.7",
-    "typescript": "7.0.2"
+    "@types/bun": "1.5.0",
+    "@types/node": "26.6.12",
+    "tsdown": "^0.23.12",
+    "typescript": "7.1.2"
   }
 }

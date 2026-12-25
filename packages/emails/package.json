@@ -30,22 +30,22 @@
     "@radix-ui/colors": "3.0.0",
     "@react-email/components": "1.0.12",
     "@tailwindcss/typography": "0.5.20",
-    "nodemailer": "^10.1.0",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
-    "react-email": "6.11.1",
-    "sharp": "^0.35.4",
-    "tailwindcss": "4.3.3",
+    "nodemailer": "^11.1.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-email": "6.11.23",
+    "sharp": "^0.35.6",
+    "tailwindcss": "4.3.5",
     "tailwindcss-animate": "1.0.7",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@react-email/preview-server": "5.2.10",
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.12",
     "@types/nodemailer": "^8.0.2",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "tsdown": "^0.23.7",
-    "typescript": "7.0.2"
+    "tsdown": "^0.23.12",
+    "typescript": "7.1.2"
   }
 }

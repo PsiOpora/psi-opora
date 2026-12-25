@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
-import type { Update } from "@maxhub/max-bot-api/types";
+import type { Update } from "@maxhub/max-bot-api-client-ts/types";
 import type { ConsultationSession, StorageAdapter } from "@psi-opora/bot-core";
 import { dbQueryMocks } from "@psi-opora/bot-core/test-mocks";
 

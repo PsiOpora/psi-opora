@@ -364,7 +364,7 @@ function maxAttachmentType(kind: MessengerMediaAttachment["kind"]): string {
  * `POST /uploads?type=` возвращает URL и (опционально) готовый token,
  * `POST <url>` с бинарником в поле `data` возвращает token, которым
  * адресуется вложение в `messages.send` (см. attachments ниже). Форма
- * подтверждена исходниками @maxhub/max-bot-api (core/helpers/upload.js,
+ * подтверждена исходниками @maxhub/max-bot-api-client-ts (core/helpers/upload.js,
  * core/helpers/attachments.js) — та же библиотека, что использует apps/max-bot
  * для отправки гайда (sendMaxGuideFile), но здесь — без бот-фреймворка, сырым
  * fetch, т.к. packages/jobs работает без живого MAX-клиента.

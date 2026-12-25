@@ -3,11 +3,13 @@
 import { useQuery } from "@tanstack/react-query";
 import {
 	flexRender,
-	getCoreRowModel,
 	type PaginationState,
 	type SortingState,
-	useReactTable,
 } from "@tanstack/react-table";
+import {
+	getCoreRowModel,
+	useLegacyTable as useReactTable,
+} from "@tanstack/react-table/legacy";
 import { InfoIcon, SearchIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";

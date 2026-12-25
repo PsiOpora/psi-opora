@@ -8,13 +8,15 @@ import type {
 } from "@psi-opora/db/queries";
 import { useQuery } from "@tanstack/react-query";
 import {
-	type ColumnDef,
 	flexRender,
-	getCoreRowModel,
 	type PaginationState,
 	type SortingState,
-	useReactTable,
 } from "@tanstack/react-table";
+import {
+	getCoreRowModel,
+	type LegacyColumnDef as ColumnDef,
+	useLegacyTable as useReactTable,
+} from "@tanstack/react-table/legacy";
 import { ArrowUpDownIcon, ExternalLinkIcon, SearchIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";

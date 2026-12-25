@@ -1,4 +1,9 @@
-import { Bot, Context, Keyboard, type MiddlewareFn } from "@maxhub/max-bot-api";
+import {
+	Bot,
+	Context,
+	Keyboard,
+	type MiddlewareFn,
+} from "@maxhub/max-bot-api-client-ts";
 import type { RedisClient } from "@psi-opora/bot-core";
 import {
 	actionLabel,
@@ -976,7 +981,7 @@ export function createMaxBot({
 	bot.on("message_created", async (ctx) => {
 		const appCtx = ctx as unknown as AppContext;
 		const text = appCtx.message?.body.text?.trim() ?? "";
-		// Реальные поля вложений MAX (см. @maxhub/max-bot-api
+		// Реальные поля вложений MAX (см. @maxhub/max-bot-api-client-ts
 		// core/network/api/types/attachment.d.ts, не экспортируется наружу
 		// пакетом — типизируем вручную): payload.url/token общие для всех
 		// медиа-типов, filename — только у file, отдельным полем, не в payload.

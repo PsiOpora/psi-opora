@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@hono/node-server": "2.1.11",
+    "@hono/node-server": "2.2.0",
     "@psi-opora/bitrix-client": "workspace:*",
     "@psi-opora/bitrix-webhook-api": "workspace:*",
     "@psi-opora/bot-core": "workspace:*",
@@ -21,12 +21,12 @@
     "@psi-opora/telemetry": "workspace:*",
     "@psi-opora/tg-userbot": "workspace:*",
     "@psi-opora/waha": "workspace:*",
-    "hono": "4.13.22",
+    "hono": "5.0.5",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@psi-opora/tsconfig": "workspace:*",
-    "@types/node": "26.6.6",
-    "typescript": "7.0.2"
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
   }
 }

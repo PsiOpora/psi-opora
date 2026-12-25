@@ -36,15 +36,15 @@
     "@psi-opora/unisender-client": "workspace:*",
     "@psi-opora/waha": "workspace:*",
     "@psi-opora/validators": "workspace:*",
-    "@orpc/contract": "1.15.5",
-    "@orpc/server": "1.15.5",
-    "better-auth": "1.7.7",
-    "superjson": "2.2.6",
+    "@orpc/contract": "1.17.4",
+    "@orpc/server": "1.17.4",
+    "better-auth": "1.7.32",
+    "superjson": "2.2.7",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@psi-opora/tsconfig": "workspace:*",
-    "@types/node": "26.6.6",
-    "typescript": "7.0.2"
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
   }
 }

@@ -10,8 +10,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@hono/node-server": "2.1.11",
-    "@maxhub/max-bot-api": "1.0.2",
+    "@hono/node-server": "2.2.0",
+    "@maxhub/max-bot-api-client-ts": "1.1.0",
     "@psi-opora/bitrix-client": "workspace:*",
     "@psi-opora/bot-core": "workspace:*",
     "@psi-opora/config": "workspace:*",
@@ -19,13 +19,13 @@
     "@psi-opora/jobs": "workspace:*",
     "@psi-opora/storage": "workspace:*",
     "@psi-opora/telemetry": "workspace:*",
-    "hono": "4.13.22",
+    "hono": "5.0.5",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@psi-opora/tsconfig": "workspace:*",
-    "@types/bun": "1.4.5",
-    "@types/node": "26.6.6",
-    "typescript": "7.0.2"
+    "@types/bun": "1.5.0",
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
   }
 }
