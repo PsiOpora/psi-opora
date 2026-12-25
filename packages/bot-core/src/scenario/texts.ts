@@ -915,6 +915,7 @@ export const MAX_BOT_USERNAME_KEY = "id525603925717_bot";
 export interface GuideFile {
 	url: string;
 	name: string;
+	s3Key?: string;
 }
 
 const CACHE_TTL_MS = 60_000;
@@ -993,6 +994,7 @@ export async function getGuideFile(): Promise<GuideFile | null> {
 	return {
 		url,
 		name: overrides[GUIDE_FILE_NAME_KEY]?.trim() || "guide.pdf",
+		s3Key: overrides[GUIDE_FILE_S3_KEY]?.trim() || undefined,
 	};
 }
 
@@ -1009,7 +1011,13 @@ export async function resolveGuideFile(
 		try {
 			const { getBotGuide } = await import("@psi-opora/db/queries");
 			const guide = await getBotGuide(guideId);
-			if (guide) return { url: guide.fileUrl, name: guide.fileName };
+			if (guide) {
+				return {
+					url: guide.fileUrl,
+					name: guide.fileName,
+					s3Key: guide.s3Key,
+				};
+			}
 		} catch (err) {
 			console.error(
 				`[texts] не удалось получить гайд кампании ${guideId}: ${(err as Error).message}`,

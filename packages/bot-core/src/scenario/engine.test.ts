@@ -303,6 +303,10 @@ describe("открытые материалы", () => {
 			t.guide_followup,
 			t.subscribe_question,
 		]);
+		expect(out.messages[0]).toMatchObject({
+			guide: true,
+			guideChatOnly: true,
+		});
 		expect(out.messages[0]?.buttons?.flat().map((b) => b.url)).toContain(
 			t.guide_url,
 		);

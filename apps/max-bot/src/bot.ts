@@ -337,7 +337,7 @@ async function removeCallbackButtons(ctx: AppContext): Promise<void> {
  */
 async function sendMaxGuideFile(
 	ctx: AppContext,
-	guide: { url: string; name: string },
+	guide: { url: string; name: string; s3Key?: string },
 ): Promise<void> {
 	const fileRes = await fetch(guide.url, {
 		signal: AbortSignal.timeout(FILE_TRANSFER_TIMEOUT_MS),
@@ -373,14 +373,18 @@ async function sendMaxGuideFile(
 		try {
 			await replyWithFallback(ctx, caption, { attachments });
 			// Файл гайда — такое же сообщение клиенту, как текст сценария, и
-			// должен быть виден в истории диалога (само вложение в журнал не
-			// кладём: bot_messages хранит медиа только для голосовых).
+			// должен быть виден в истории диалога. PDF уже лежит в S3, поэтому
+			// в журнал кладём существующий mediaS3Key без повторной загрузки.
 			await logBotMessage({
 				messenger: "max",
 				userId: ctx.user?.user_id,
 				direction: "out",
 				source: "scenario",
 				text: caption,
+				kind: guide.s3Key ? "file" : "text",
+				mediaS3Key: guide.s3Key,
+				mediaMimeType: guide.s3Key ? "application/pdf" : undefined,
+				mediaFileName: guide.name,
 			});
 			return;
 		} catch (err) {
@@ -396,6 +400,10 @@ async function sendMaxGuideFile(
 		direction: "out",
 		source: "scenario",
 		text: caption,
+		kind: guide.s3Key ? "file" : "text",
+		mediaS3Key: guide.s3Key,
+		mediaMimeType: guide.s3Key ? "application/pdf" : undefined,
+		mediaFileName: guide.name,
 		status: "failed",
 	});
 	throw lastError;

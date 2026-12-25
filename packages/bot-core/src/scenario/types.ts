@@ -140,6 +140,7 @@ export interface ScenarioMessage {
 	guide?: boolean;
 	/** Гайд конкретной кампании (bot_guides.id) — иначе берётся глобальный. */
 	guideId?: string;
+	guideChatOnly?: boolean;
 }
 
 export interface ScenarioLead {

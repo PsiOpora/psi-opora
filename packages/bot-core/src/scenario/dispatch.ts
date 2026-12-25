@@ -350,14 +350,28 @@ export async function dispatchScenarioOutput(
 		return;
 
 	for (const message of out.messages) {
-		const guide = message.guide
+		const resolvedGuide = message.guide
 			? await resolveGuideFile(message.guideId)
 			: null;
+		const guide = message.guideChatOnly ? null : resolvedGuide;
+		const outgoing =
+			message.guideChatOnly && resolvedGuide
+				? {
+						...message,
+						buttons: message.buttons?.map((row) =>
+							row.map((button) =>
+								button.url === deps.texts.guide_url
+									? { ...button, url: resolvedGuide.url }
+									: button,
+							),
+						),
+					}
+				: message;
 
 		// Сам PDF клиенту в чат отправляет адаптер мессенджера (message.guide):
 		// документом в Telegram, вложением в MAX.
 		try {
-			await deps.sendMessage(message);
+			await deps.sendMessage(outgoing);
 		} catch (err) {
 			// Отправка не удалась (клиент заблокировал бота, чат удалён) — сам факт
 			// попытки всё равно должен остаться в истории со статусом "failed",
@@ -368,7 +382,7 @@ export async function dispatchScenarioOutput(
 				userId: deps.userId,
 				direction: "out",
 				source: "scenario",
-				text: message.text,
+				text: outgoing.text,
 				status: "failed",
 			});
 			// Уже созданную сделку нельзя повторять при сбое ответа.
@@ -380,7 +394,7 @@ export async function dispatchScenarioOutput(
 			userId: deps.userId,
 			direction: "out",
 			source: "scenario",
-			text: message.text,
+			text: outgoing.text,
 		});
 
 		if (guide) {
