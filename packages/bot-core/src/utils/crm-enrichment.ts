@@ -4,6 +4,7 @@ import { getBitrixCrmLink } from "@psi-opora/db/queries";
 import { generateObject } from "ai";
 import { z } from "zod";
 import { bitrixPost } from "./bitrix/client";
+import { isPlaceholderContactName } from "./bitrix/contact";
 import { createBitrixContact } from "./bitrix/create-deal";
 import { appendDealComment } from "./bitrix/sources";
 import { getModelNames } from "./llm-models";
@@ -96,12 +97,9 @@ function hasValue(values: Array<{ VALUE?: string }> | undefined): boolean {
 	return Boolean(values?.some((item) => item.VALUE?.trim()));
 }
 
-function canReplaceName(name: string | undefined): boolean {
-	const value = name?.trim() ?? "";
-	return (
-		!value || /^(max|telegram)(:|\s)/i.test(value) || /^без имени$/i.test(value)
-	);
-}
+// Имена-заглушки («Клиент» первичной карточки согласия, «MAX #123»,
+// «без имени») заменяем именем, которое клиент сообщил сам, — см.
+// isPlaceholderContactName в bitrix/contact.ts.
 
 async function extractWithLlm(
 	text: string,
@@ -261,7 +259,8 @@ export async function enrichCrmFromClientMessage(
 		}
 
 		const fields: Record<string, unknown> = {};
-		if (facts.name && canReplaceName(contact.NAME)) fields.NAME = facts.name;
+		if (facts.name && isPlaceholderContactName(contact.NAME))
+			fields.NAME = facts.name;
 		if (facts.phone && !hasValue(contact.PHONE)) {
 			fields.PHONE = [{ VALUE: facts.phone, VALUE_TYPE: "WORK" }];
 		}

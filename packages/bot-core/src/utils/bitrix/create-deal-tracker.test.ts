@@ -37,6 +37,15 @@ mock.module("./contact", () => ({
 	buildContactFields: () => ({}),
 	buildMessengerLinkFields: () => null,
 	findExistingContactId: () => Promise.resolve(null),
+	isPlaceholderContactName: (name: string | null | undefined) => {
+		const value = name?.trim() ?? "";
+		return (
+			!value ||
+			/^клиент( из бота)?$/i.test(value) ||
+			/^(max|telegram)(:|\s)/i.test(value) ||
+			/^без имени$/i.test(value)
+		);
+	},
 }));
 
 let dealIdOnDialog: number | null = null;

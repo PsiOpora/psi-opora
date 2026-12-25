@@ -15,11 +15,13 @@ mock.module("./openline", () => ({
 	resolveOpenLineDialog: () => Promise.resolve(null),
 }));
 
+let existingContact: { NAME?: string } | null = { NAME: "Клиент" };
 const bitrixPost = mock((method: string, _params?: unknown) => {
 	if (method === "crm.contact.list") return Promise.resolve([]);
 	if (method === "crm.duplicate.findbycomm") {
 		return Promise.resolve({ CONTACT: [8006] });
 	}
+	if (method === "crm.contact.get") return Promise.resolve(existingContact);
 	if (method === "crm.contact.update") return Promise.resolve(true);
 	return Promise.reject(new Error(`неожиданный метод в тесте: ${method}`));
 });
@@ -42,6 +44,54 @@ function contactUpdate() {
 describe("createBitrixContact: контакт уже есть в CRM (найден по телефону)", () => {
 	beforeEach(() => {
 		bitrixPost.mockClear();
+		existingContact = { NAME: "Клиент" };
+	});
+
+	test("заглушка «Клиент» заменяется настоящим именем из заявки", async () => {
+		await createBitrixContact({
+			name: "Олеся",
+			phone: "+79990000000",
+			email: "oles@example.test",
+			messenger: "max",
+			telegramUserId: 100,
+			chatId: 100,
+			consentGranted: true,
+		});
+
+		expect(contactUpdate().fields).toMatchObject({
+			NAME: "Олеся",
+			EMAIL: [{ VALUE: "oles@example.test", VALUE_TYPE: "WORK" }],
+		});
+	});
+
+	test("реальное имя существующей карточки не перезаписывается", async () => {
+		existingContact = { NAME: "Екатерина Смирнова" };
+		await createBitrixContact({
+			name: "Катя",
+			phone: "+79990000000",
+			messenger: "telegram",
+			telegramUserId: 100,
+			chatId: 100,
+			consentGranted: true,
+		});
+
+		expect(contactUpdate().fields).not.toHaveProperty("NAME");
+	});
+
+	test("имя-заглушка из заявки не записывается в карточку", async () => {
+		await createBitrixContact({
+			name: "Клиент",
+			phone: "+79990000000",
+			messenger: "telegram",
+			telegramUserId: 100,
+			chatId: 100,
+			consentGranted: true,
+		});
+
+		expect(contactUpdate().fields).not.toHaveProperty("NAME");
+		expect(
+			bitrixPost.mock.calls.some((c) => c[0] === "crm.contact.get"),
+		).toBe(false);
 	});
 
 	test("согласие, данное в боте, отмечается в существующей карточке", async () => {

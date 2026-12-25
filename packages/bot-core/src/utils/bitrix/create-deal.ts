@@ -7,6 +7,7 @@ import {
 	buildContactFields,
 	buildMessengerLinkFields,
 	findExistingContactId,
+	isPlaceholderContactName,
 } from "./contact";
 import { buildDealFields, linkBitrixTrace } from "./deal";
 import { type OpenLineDialog, resolveOpenLineDialog } from "./openline";
@@ -67,9 +68,18 @@ async function ensureBitrixContact(data: ContactData): Promise<{
 		console.log(
 			`[bitrix] используем контакт Открытой линии id=${contactId} (phone=${data.phone}${data.email ? ` email=${data.email}` : ""})`,
 		);
+		// Имя-заглушка («Клиент» из первичной карточки согласия) не должна
+		// затирать имя из профиля мессенджера, которое трекер уже проставил.
+		const { NAME: _name, ...trackerRestFields } = buildContactFields(
+			data,
+			null,
+		);
+		const trackerFields = isPlaceholderContactName(data.name)
+			? trackerRestFields
+			: { NAME: data.name, ...trackerRestFields };
 		const updated = await bitrixPost<boolean>(
 			"crm.contact.update",
-			{ id: contactId, fields: buildContactFields(data, null) },
+			{ id: contactId, fields: trackerFields },
 			messenger,
 		);
 		if (updated !== true)
@@ -95,19 +105,38 @@ async function ensureBitrixContact(data: ContactData): Promise<{
 			// Заводить вместо этого отдельный контакт нельзя — это плодит дубли
 			// в CRM для каждого уже существующего клиента.
 			const consent = buildConsentFields(data);
-			if (messengerLink || data.phone || Object.keys(consent).length > 0) {
+			// Первичная карточка согласия создаётся с именем-заглушкой «Клиент»
+			// (см. dispatchScenarioOutput) — когда заявка приносит настоящее имя,
+			// заглушку заменяем. Реальное имя чужой карточки не трогаем: клиент
+			// мог написать в боте сокращённое («Катя» вместо «Екатерина Смирнова»).
+			let nameField: { NAME?: string } = {};
+			if (!isPlaceholderContactName(data.name)) {
+				const existing = await bitrixPost<{ NAME?: string } | null>(
+					"crm.contact.get",
+					{ id: contactId },
+					messenger,
+				).catch(() => null);
+				if (existing && isPlaceholderContactName(existing.NAME)) {
+					nameField = { NAME: data.name.trim() };
+				}
+			}
+			const updateFields = {
+				...messengerLink,
+				...consent,
+				...nameField,
+				...(data.phone
+					? { PHONE: [{ VALUE: data.phone, VALUE_TYPE: "WORK" }] }
+					: {}),
+				// Email заявки тоже дополняет карточку: контакт, найденный по
+				// телефону, иначе остаётся без почты, хотя клиент её оставил.
+				...(data.email
+					? { EMAIL: [{ VALUE: data.email, VALUE_TYPE: "WORK" }] }
+					: {}),
+			};
+			if (Object.keys(updateFields).length > 0) {
 				const updated = await bitrixPost<boolean>(
 					"crm.contact.update",
-					{
-						id: contactId,
-						fields: {
-							...messengerLink,
-							...consent,
-							...(data.phone
-								? { PHONE: [{ VALUE: data.phone, VALUE_TYPE: "WORK" }] }
-								: {}),
-						},
-					},
+					{ id: contactId, fields: updateFields },
 					messenger,
 				);
 				if (updated !== true)
