@@ -132,6 +132,12 @@ export interface ScenarioButton {
 	url?: string;
 }
 
+export interface ScenarioGuideFile {
+	url: string;
+	name: string;
+	s3Key?: string;
+}
+
 export interface ScenarioMessage {
 	text: string;
 	/** Ряды inline-кнопок. */
@@ -141,6 +147,7 @@ export interface ScenarioMessage {
 	/** Гайд конкретной кампании (bot_guides.id) — иначе берётся глобальный. */
 	guideId?: string;
 	guideChatOnly?: boolean;
+	guideFile?: ScenarioGuideFile | null;
 }
 
 export interface ScenarioLead {

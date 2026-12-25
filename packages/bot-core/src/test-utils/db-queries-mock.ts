@@ -203,6 +203,7 @@ export const dbQueryMocks = {
 	hasActiveEmailCampaignForList: async () => false,
 	hasActiveEmailCampaignForTemplate: async () => false,
 	hasActiveOutreachForList: async () => false,
+	hasBotMessageWithMediaS3Key: async () => false,
 	hasEnabledYandexMetrikaStageGoals: async () => false,
 	hasManualOperatorReply: async () => false,
 	insertAdSearchQueryLookup: async () => null,

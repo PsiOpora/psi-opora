@@ -203,12 +203,14 @@ test("открытый гайд не запускает email-выдачу и н
 	if (out.messages[0]) out.messages[0].guideId = "campaign-guide";
 	const sent: Array<{
 		buttons?: Array<Array<{ label: string; url?: string }>>;
+		guideFile?: { url: string } | null;
 	}> = [];
 
 	await dispatchScenarioOutput(out, {
 		...deps(async () => {}),
 		sendMessage: async (message: {
 			buttons?: Array<Array<{ label: string; url?: string }>>;
+			guideFile?: { url: string } | null;
 		}) => {
 			sent.push(message);
 		},
@@ -219,4 +221,7 @@ test("открытый гайд не запускает email-выдачу и н
 	expect(
 		sent[0]?.buttons?.flat().find((button) => button.url)?.url,
 	).toBe("https://dash.test/api/guide-file/campaign/guide.pdf");
+	expect(sent[0]?.guideFile?.url).toBe(
+		"https://dash.test/api/guide-file/campaign/guide.pdf",
+	);
 });

@@ -308,7 +308,7 @@ export async function sendTelegramScenarioMessage(
 		throw err;
 	}
 
-	if (message.guide) await sendTelegramGuideFile(api, chatId, message.guideId);
+	if (message.guide) await sendTelegramGuideFile(api, chatId, message);
 }
 
 /**
@@ -321,12 +321,15 @@ export async function sendTelegramScenarioMessage(
 async function sendTelegramGuideFile(
 	api: Api,
 	chatId: number,
-	guideId?: string | null,
+	message: Pick<ScenarioMessage, "guideFile" | "guideId">,
 ): Promise<void> {
 	const caption = (name: string) => `📎 ${name}`;
 	let guide: Awaited<ReturnType<typeof resolveGuideFile>> = null;
 	try {
-		guide = await resolveGuideFile(guideId);
+		guide =
+			message.guideFile === undefined
+				? await resolveGuideFile(message.guideId)
+				: message.guideFile;
 		if (!guide) return;
 		const res = await fetch(guide.url, {
 			signal: AbortSignal.timeout(GUIDE_DOWNLOAD_TIMEOUT_MS),

@@ -339,74 +339,79 @@ async function sendMaxGuideFile(
 	ctx: AppContext,
 	guide: { url: string; name: string; s3Key?: string },
 ): Promise<void> {
-	const fileRes = await fetch(guide.url, {
-		signal: AbortSignal.timeout(FILE_TRANSFER_TIMEOUT_MS),
-	});
-	if (!fileRes.ok) throw new Error(`гайд недоступен: HTTP ${fileRes.status}`);
-	const bytes = await fileRes.arrayBuffer();
-
-	const upload = await ctx.api.raw.uploads.getUploadUrl({ type: "file" });
-	const form = new FormData();
-	form.append(
-		"data",
-		new Blob([bytes], { type: "application/pdf" }),
-		guide.name,
-	);
-	const uploadRes = await fetch(upload.url, {
-		method: "POST",
-		body: form,
-		signal: AbortSignal.timeout(FILE_TRANSFER_TIMEOUT_MS),
-	});
-	if (!uploadRes.ok) {
-		throw new Error(`загрузка в MAX не удалась: HTTP ${uploadRes.status}`);
-	}
-	const uploaded = (await uploadRes.json().catch(() => null)) as {
-		token?: string;
-	} | null;
-	const token = uploaded?.token ?? upload.token;
-	if (!token) throw new Error("MAX не вернул token вложения");
-
-	const attachments = [{ type: "file" as const, payload: { token } }];
 	const caption = `📎 ${guide.name}`;
-	let lastError: unknown;
-	for (let attempt = 1; attempt <= 3; attempt++) {
-		try {
-			await replyWithFallback(ctx, caption, { attachments });
-			// Файл гайда — такое же сообщение клиенту, как текст сценария, и
-			// должен быть виден в истории диалога. PDF уже лежит в S3, поэтому
-			// в журнал кладём существующий mediaS3Key без повторной загрузки.
-			await logBotMessage({
-				messenger: "max",
-				userId: ctx.user?.user_id,
-				direction: "out",
-				source: "scenario",
-				text: caption,
-				kind: guide.s3Key ? "file" : "text",
-				mediaS3Key: guide.s3Key,
-				mediaMimeType: guide.s3Key ? "application/pdf" : undefined,
-				mediaFileName: guide.name,
-			});
-			return;
-		} catch (err) {
-			lastError = err;
-			await sleep(1500);
+	const logFileMessage = (status?: "failed") =>
+		logBotMessage({
+			messenger: "max",
+			userId: ctx.user?.user_id,
+			direction: "out",
+			source: "scenario",
+			text: caption,
+			kind: guide.s3Key ? "file" : "text",
+			mediaS3Key: guide.s3Key,
+			mediaMimeType: guide.s3Key ? "application/pdf" : undefined,
+			mediaFileName: guide.name,
+			status,
+		});
+	let failureLogged = false;
+	const logFailure = async () => {
+		if (failureLogged) return;
+		failureLogged = true;
+		await logFileMessage("failed");
+	};
+
+	try {
+		const fileRes = await fetch(guide.url, {
+			signal: AbortSignal.timeout(FILE_TRANSFER_TIMEOUT_MS),
+		});
+		if (!fileRes.ok)
+			throw new Error(`гайд недоступен: HTTP ${fileRes.status}`);
+		const bytes = await fileRes.arrayBuffer();
+
+		const upload = await ctx.api.raw.uploads.getUploadUrl({ type: "file" });
+		const form = new FormData();
+		form.append(
+			"data",
+			new Blob([bytes], { type: "application/pdf" }),
+			guide.name,
+		);
+		const uploadRes = await fetch(upload.url, {
+			method: "POST",
+			body: form,
+			signal: AbortSignal.timeout(FILE_TRANSFER_TIMEOUT_MS),
+		});
+		if (!uploadRes.ok) {
+			throw new Error(`загрузка в MAX не удалась: HTTP ${uploadRes.status}`);
 		}
+		const uploaded = (await uploadRes.json().catch(() => null)) as {
+			token?: string;
+		} | null;
+		const token = uploaded?.token ?? upload.token;
+		if (!token) throw new Error("MAX не вернул token вложения");
+
+		const attachments = [{ type: "file" as const, payload: { token } }];
+		let lastError: unknown;
+		for (let attempt = 1; attempt <= 3; attempt++) {
+			try {
+				await replyWithFallback(ctx, caption, { attachments });
+				// Файл гайда — такое же сообщение клиенту, как текст сценария, и
+				// должен быть виден в истории диалога. PDF уже лежит в S3, поэтому
+				// в журнал кладём существующий mediaS3Key без повторной загрузки.
+				await logFileMessage();
+				return;
+			} catch (err) {
+				lastError = err;
+				await sleep(1500);
+			}
+		}
+		// Текст шага клиент уже получил, а файл — нет: помечаем в истории как
+		// недоставленный, иначе пропажа гайда видна только в логах пода.
+		await logFailure();
+		throw lastError;
+	} catch (err) {
+		await logFailure();
+		throw err;
 	}
-	// Текст шага клиент уже получил, а файл — нет: помечаем в истории как
-	// недоставленный, иначе пропажа гайда видна только в логах пода.
-	await logBotMessage({
-		messenger: "max",
-		userId: ctx.user?.user_id,
-		direction: "out",
-		source: "scenario",
-		text: caption,
-		kind: guide.s3Key ? "file" : "text",
-		mediaS3Key: guide.s3Key,
-		mediaMimeType: guide.s3Key ? "application/pdf" : undefined,
-		mediaFileName: guide.name,
-		status: "failed",
-	});
-	throw lastError;
 }
 
 export type MaxBot = Bot<AppContext>;
@@ -518,7 +523,10 @@ export function createMaxBot({
 
 		if (message.guide) {
 			try {
-				const guide = await resolveGuideFile(message.guideId);
+				const guide =
+					message.guideFile === undefined
+						? await resolveGuideFile(message.guideId)
+						: message.guideFile;
 				if (guide) await sendMaxGuideFile(ctx, guide);
 			} catch (err) {
 				// Текст гайда уже отправлен — без файла диалог не ломаем

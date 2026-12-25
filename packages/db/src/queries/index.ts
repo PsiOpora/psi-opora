@@ -73,6 +73,7 @@ import {
 	getClientMessageStatsForGroup as _getClientMessageStatsForGroup,
 	getDeletableBotMessage as _getDeletableBotMessage,
 	getEditableBotMessage as _getEditableBotMessage,
+	hasBotMessageWithMediaS3Key as _hasBotMessageWithMediaS3Key,
 	hasManualOperatorReply as _hasManualOperatorReply,
 	insertBotMessage as _insertBotMessage,
 	listAllBotMessages as _listAllBotMessages,
@@ -312,6 +313,12 @@ export async function getBotMessageMedia(
 	id: string,
 ): Promise<BotMessageMedia | null> {
 	return _getBotMessageMedia(db, id);
+}
+
+export async function hasBotMessageWithMediaS3Key(
+	mediaS3Key: string,
+): Promise<boolean> {
+	return _hasBotMessageWithMediaS3Key(db, mediaS3Key);
 }
 
 export async function getEditableBotMessage(id: string, operatorId: string) {

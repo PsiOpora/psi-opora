@@ -1,4 +1,5 @@
 import { DB_TIMEOUT_MS, withTimeout } from "../utils/timeout";
+import type { ScenarioGuideFile } from "./types";
 
 /**
  * Тексты сценария бота. Значения по умолчанию заданы здесь,
@@ -912,11 +913,7 @@ export const TG_BOT_USERNAME_KEY = "KLUVAND_BOT";
 /** Username бота в MAX без «@». */
 export const MAX_BOT_USERNAME_KEY = "id525603925717_bot";
 
-export interface GuideFile {
-	url: string;
-	name: string;
-	s3Key?: string;
-}
+export type GuideFile = ScenarioGuideFile;
 
 const CACHE_TTL_MS = 60_000;
 // После неудачной загрузки повторяем раньше TTL, чтобы правки из дашборда

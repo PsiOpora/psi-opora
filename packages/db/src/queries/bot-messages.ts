@@ -216,6 +216,19 @@ export async function getBotMessageMedia(
 	};
 }
 
+export async function hasBotMessageWithMediaS3Key(
+	db: Database,
+	mediaS3Key: string,
+): Promise<boolean> {
+	if (!db) return false;
+	const rows = await db
+		.select({ id: botMessages.id })
+		.from(botMessages)
+		.where(eq(botMessages.mediaS3Key, mediaS3Key))
+		.limit(1);
+	return rows.length > 0;
+}
+
 /**
  * Собеседник прочитал исходящие сообщения личного номера до указанного
  * места: Telegram сообщает ID последнего прочитанного сообщения (в диалоге
