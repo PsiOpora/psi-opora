@@ -16,7 +16,7 @@ mock.module("@psi-opora/config", () => ({
 
 let trackerDeal: { CLOSED: string; COMMENTS?: string } | null = null;
 let updateFails = false;
-const bitrixPost = mock((method: string) => {
+const bitrixPost = mock((method: string, _body: object) => {
 	if (method === "crm.deal.get") return Promise.resolve(trackerDeal);
 	if (method === "crm.deal.add") return Promise.resolve(777);
 	if (method === "crm.deal.update" && updateFails)
@@ -31,14 +31,6 @@ mock.module("./client", () => ({
 	getWebhookBase: () => "https://example.bitrix24.ru/rest/1/x/",
 }));
 
-mock.module("./contact", () => ({
-	DEFAULT_ASSIGNED_BY_ID: 1,
-	buildConsentFields: () => ({}),
-	buildContactFields: () => ({}),
-	buildMessengerLinkFields: () => null,
-	findExistingContactId: () => Promise.resolve(null),
-}));
-
 let dealIdOnDialog: number | null = null;
 mock.module("./openline", () => ({
 	resolveOpenLineDialog: () =>
@@ -51,7 +43,7 @@ mock.module("./openline", () => ({
 		}),
 }));
 
-const { createBitrixDeal } = await import("./create-deal");
+const { createBitrixContact, createBitrixDeal } = await import("./create-deal");
 
 const data = {
 	name: "Клиент",
@@ -145,4 +137,20 @@ describe("createBitrixDeal", () => {
 		expect(res.dealId).toBe(777);
 		expect(calls("crm.deal.update")).toHaveLength(0);
 	});
+});
+
+describe("имя контакта трекера", () => {
+	beforeEach(() => bitrixPost.mockClear());
+
+	test.each(["Max Mustermann", "Клиент"])(
+		"передаёт имя %s контакту трекера только если оно настоящее",
+		async (name) => {
+			await createBitrixContact({ ...data, name });
+
+			const update = calls("crm.contact.update")[0]?.[1];
+			expect(update).toMatchObject({ id: 55 });
+			if (name === "Клиент") expect(update).not.toHaveProperty("fields.NAME");
+			else expect(update).toHaveProperty("fields.NAME", name);
+		},
+	);
 });

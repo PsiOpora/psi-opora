@@ -76,6 +76,26 @@ export function buildConsentFields(data: ContactData) {
 	};
 }
 
+/**
+ * Технические имена-заглушки, которые бот ставит в карточку, пока настоящее
+ * имя ещё неизвестно: «Клиент» (первичный контакт при согласии на ПДн — см.
+ * dispatchScenarioOutput), «MAX #123»/«Telegram #123» (контакт, созданный
+ * обогащением CRM по сообщению вне сценария), «без имени». Такое имя всегда
+ * можно заменить настоящим из анкеты; наоборот — перезаписывать реальное
+ * имя заглушкой нельзя.
+ */
+export function isPlaceholderContactName(
+	name: string | null | undefined,
+): boolean {
+	const value = name?.trim() ?? "";
+	return (
+		!value ||
+		/^клиент( из бота)?$/i.test(value) ||
+		/^(max|telegram) #\d+$/i.test(value) ||
+		/^без имени$/i.test(value)
+	);
+}
+
 export function buildContactFields(data: ContactData, imol?: string | null) {
 	const messenger = data.messenger ?? "telegram";
 	const profileComment = buildProfileComment(data);

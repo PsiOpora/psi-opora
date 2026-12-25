@@ -55,7 +55,10 @@ const bitrixPost = mock((method: string) => {
 	if (method === "crm.contact.get") return Promise.resolve(contact);
 	return Promise.resolve(true);
 });
-mock.module("./bitrix/client", () => ({ bitrixPost }));
+mock.module("./bitrix/client", () => ({
+	bitrixPost,
+	getSourceId: () => "SRC",
+}));
 
 const appendDealComment = mock(() => Promise.resolve());
 mock.module("./bitrix/sources", () => ({ appendDealComment }));
@@ -145,6 +148,58 @@ describe("enrichCrmFromClientMessage", () => {
 				telegramUserId: 777,
 			}),
 		);
+	});
+
+	test("заглушка «Клиент» заменяется именем, которое клиент сообщил сам", async () => {
+		contact = { NAME: "Клиент" };
+		generateObject.mockImplementationOnce(() =>
+			Promise.resolve({
+				object: {
+					name: "Олеся",
+					phone: null,
+					email: null,
+					city: null,
+					usefulSummary: null,
+				},
+			}),
+		);
+
+		await enrichCrmFromClientMessage({
+			messenger: "max",
+			userId: "32263492",
+			text: "Олеся",
+		});
+
+		expect(bitrixPost).toHaveBeenCalledWith(
+			"crm.contact.update",
+			{ id: 7624, fields: { NAME: "Олеся" } },
+			"max",
+		);
+	});
+
+	test("реальное имя карточки не перезаписывается", async () => {
+		generateObject.mockImplementationOnce(() =>
+			Promise.resolve({
+				object: {
+					name: "Олеся",
+					phone: null,
+					email: null,
+					city: null,
+					usefulSummary: null,
+				},
+			}),
+		);
+
+		await enrichCrmFromClientMessage({
+			messenger: "max",
+			userId: "32263492",
+			text: "Вообще-то меня зовут Олеся",
+		});
+
+		const updateCalls = bitrixPost.mock.calls.filter(
+			([method]) => method === "crm.contact.update",
+		);
+		expect(updateCalls).toHaveLength(0);
 	});
 
 	test("не перезаписывает уже заполненный email", async () => {
