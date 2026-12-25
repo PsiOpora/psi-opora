@@ -204,6 +204,7 @@ test("открытый гайд не запускает email-выдачу и н
 	const sent: Array<{
 		buttons?: Array<Array<{ label: string; url?: string }>>;
 		guideFile?: { url: string } | null;
+		guideFallback?: { label: string; url: string };
 	}> = [];
 
 	await dispatchScenarioOutput(out, {
@@ -211,6 +212,7 @@ test("открытый гайд не запускает email-выдачу и н
 		sendMessage: async (message: {
 			buttons?: Array<Array<{ label: string; url?: string }>>;
 			guideFile?: { url: string } | null;
+			guideFallback?: { label: string; url: string };
 		}) => {
 			sent.push(message);
 		},
@@ -218,10 +220,14 @@ test("открытый гайд не запускает email-выдачу и н
 
 	expect(out.state.pendingGuideComment).toBeUndefined();
 	expect(out.state.pendingGuideEmailMissing).toBeUndefined();
-	expect(
-		sent[0]?.buttons?.flat().find((button) => button.url)?.url,
-	).toBe("https://dash.test/api/guide-file/campaign/guide.pdf");
+	expect(sent[0]?.buttons?.flat().find((button) => button.url)?.url).toBe(
+		"https://dash.test/api/guide-file/campaign/guide.pdf",
+	);
 	expect(sent[0]?.guideFile?.url).toBe(
 		"https://dash.test/api/guide-file/campaign/guide.pdf",
 	);
+	expect(sent[0]?.guideFallback).toEqual({
+		label: t.btn_open_guide,
+		url: t.guide_url,
+	});
 });

@@ -138,6 +138,11 @@ export interface ScenarioGuideFile {
 	s3Key?: string;
 }
 
+export interface ScenarioGuideFallback {
+	label: string;
+	url: string;
+}
+
 export interface ScenarioMessage {
 	text: string;
 	/** Ряды inline-кнопок. */
@@ -148,6 +153,25 @@ export interface ScenarioMessage {
 	guideId?: string;
 	guideChatOnly?: boolean;
 	guideFile?: ScenarioGuideFile | null;
+	guideFallback?: ScenarioGuideFallback;
+}
+
+export function withGuideFallbackUrl(
+	message: ScenarioMessage,
+	guideUrl: string,
+): ScenarioMessage {
+	const fallback = message.guideFallback;
+	if (!fallback) return message;
+	return {
+		...message,
+		buttons: message.buttons?.map((row) =>
+			row.map((button) =>
+				button.url === guideUrl
+					? { ...button, label: fallback.label, url: fallback.url }
+					: button,
+			),
+		),
+	};
 }
 
 export interface ScenarioLead {

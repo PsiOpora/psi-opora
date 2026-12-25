@@ -17,6 +17,7 @@ import {
 	startGuideCampaign,
 	startScenario,
 	startTargetFlow,
+	withGuideFallbackUrl,
 } from "./scenario/engine";
 import {
 	handleGuideDiagnosticRequest,
@@ -286,18 +287,21 @@ export async function sendTelegramScenarioMessage(
 		reply_markup: keyboard,
 		link_preview_options: { is_disabled: true },
 	};
+	let sentMessageId: number | undefined;
 	try {
 		try {
-			await api.sendMessage(chatId, message.text, {
+			const sent = await api.sendMessage(chatId, message.text, {
 				...options,
 				parse_mode: "Markdown",
 			});
+			sentMessageId = sent.message_id;
 		} catch (err) {
 			// Повтор без Markdown — только при ошибке разбора разметки (400 от Bot
 			// API). Сетевой сбой/таймаут повтором не лечится, а удваивает ожидание
 			// (2×15 с) и держит лок чата.
 			if (!isMarkdownParseError(err)) throw err;
-			await api.sendMessage(chatId, message.text, options);
+			const sent = await api.sendMessage(chatId, message.text, options);
+			sentMessageId = sent.message_id;
 		}
 		logger.info("bot.scenario_message.sent", { messenger: "telegram", chatId });
 	} catch (err) {
@@ -308,7 +312,32 @@ export async function sendTelegramScenarioMessage(
 		throw err;
 	}
 
-	if (message.guide) await sendTelegramGuideFile(api, chatId, message);
+	if (message.guide)
+		await sendTelegramGuideFile(api, chatId, message, sentMessageId);
+}
+
+async function restoreTelegramGuideFallback(
+	api: Api,
+	chatId: number,
+	message: TelegramScenarioMessage,
+	guideUrl: string,
+	sentMessageId?: number,
+): Promise<void> {
+	if (!message.guideFallback || !sentMessageId) return;
+	const keyboard = toTelegramInlineKeyboard(
+		withGuideFallbackUrl(message, guideUrl),
+	);
+	if (!keyboard) return;
+	try {
+		await api.editMessageReplyMarkup(chatId, sentMessageId, {
+			reply_markup: keyboard,
+		});
+	} catch (err) {
+		logger.error("bot.guide_fallback.failed", err, {
+			messenger: "telegram",
+			chatId,
+		});
+	}
 }
 
 /**
@@ -321,21 +350,29 @@ export async function sendTelegramScenarioMessage(
 async function sendTelegramGuideFile(
 	api: Api,
 	chatId: number,
-	message: Pick<ScenarioMessage, "guideFile" | "guideId">,
+	message: TelegramScenarioMessage,
+	sentMessageId?: number,
 ): Promise<void> {
 	const caption = (name: string) => `📎 ${name}`;
 	let guide: Awaited<ReturnType<typeof resolveGuideFile>> = null;
+	let sourceFailed = false;
 	try {
 		guide =
 			message.guideFile === undefined
 				? await resolveGuideFile(message.guideId)
 				: message.guideFile;
 		if (!guide) return;
-		const res = await fetch(guide.url, {
-			signal: AbortSignal.timeout(GUIDE_DOWNLOAD_TIMEOUT_MS),
-		});
-		if (!res.ok) throw new Error(`гайд недоступен: HTTP ${res.status}`);
-		const bytes = new Uint8Array(await res.arrayBuffer());
+		let bytes: Uint8Array;
+		try {
+			const res = await fetch(guide.url, {
+				signal: AbortSignal.timeout(GUIDE_DOWNLOAD_TIMEOUT_MS),
+			});
+			if (!res.ok) throw new Error(`гайд недоступен: HTTP ${res.status}`);
+			bytes = new Uint8Array(await res.arrayBuffer());
+		} catch (err) {
+			sourceFailed = true;
+			throw err;
+		}
 		await api.sendDocument(chatId, new InputFile(bytes, guide.name), {
 			caption: caption(guide.name),
 		});
@@ -356,6 +393,15 @@ async function sendTelegramGuideFile(
 			messenger: "telegram",
 			chatId,
 		});
+		if (guide && sourceFailed) {
+			await restoreTelegramGuideFallback(
+				api,
+				chatId,
+				message,
+				guide.url,
+				sentMessageId,
+			);
+		}
 		if (guide) {
 			await logBotMessage({
 				messenger: "telegram",

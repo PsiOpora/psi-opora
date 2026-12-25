@@ -174,7 +174,7 @@ describe("MAX-бот: кнопки сценария", () => {
 		bot.api.getChat = mock(() => Promise.resolve({ icon: null })) as never;
 		bot.api.sendMessageToChat = mock((_chatId: number, text: string) => {
 			sent.push(text);
-			return Promise.resolve({});
+			return Promise.resolve({ body: { mid: `sent-${sent.length}` } });
 		}) as never;
 		bot.api.answerOnCallback = mock(() => Promise.resolve({})) as never;
 		const edits: Array<{ messageId: string; extra: Record<string, unknown> }> =
@@ -308,10 +308,13 @@ describe("MAX-бот: кнопки сценария", () => {
 			Promise.resolve(new Response("missing", { status: 500 })),
 		) as never;
 		try {
-			const { bot, sent } = makeBotWithSessions(new Map());
+			const { bot, sent, edits } = makeBotWithSessions(new Map());
 			await dispatch(bot, botStartedUpdate());
 			await dispatch(bot, callbackUpdate("consent_agree", 1));
-			await dispatch(bot, callbackUpdate("sc_guide", 2, { text: null }, "guide"));
+			await dispatch(
+				bot,
+				callbackUpdate("sc_guide", 2, { text: null }, "guide"),
+			);
 
 			expect(sent).toContain(t.guide_text);
 			const fileEntries = insertBotMessage.mock.calls
@@ -325,6 +328,20 @@ describe("MAX-бот: кнопки сценария", () => {
 				mediaMimeType: "application/pdf",
 				mediaFileName: "test-guide.pdf",
 			});
+			const guideEdit = edits.find(
+				(edit) => edit.messageId === `sent-${sent.indexOf(t.guide_text) + 1}`,
+			);
+			expect(guideEdit).toBeDefined();
+			expect(guideEdit?.extra.format).toBe("markdown");
+			const attachments = (guideEdit?.extra.attachments ?? []) as Array<{
+				payload?: { buttons?: Array<Array<{ url?: string }>> };
+			}>;
+			const keyboard = attachments[0];
+			const buttonUrls = keyboard?.payload?.buttons?.flat().map((b) => b.url);
+			expect(buttonUrls).toContain(t.guide_url);
+			expect(buttonUrls).not.toContain(
+				"https://dash.test/api/guide-file/active/test-guide.pdf",
+			);
 		} finally {
 			globalThis.fetch = originalFetch;
 		}
