@@ -78,6 +78,10 @@ describe("createBitrixContact / createBitrixDeal: подтверждение т�
 							result: body.type === "EMAIL" ? { CONTACT: [501] } : {},
 						});
 					}
+					if (method === "crm.contact.get")
+						return Response.json({
+							result: { NAME: "Клиент", EMAIL: [{ VALUE: data.email }] },
+						});
 					if (method === "crm.contact.list")
 						return Response.json({ result: [] });
 					if (method === "crm.deal.add") return Response.json({ result: 77 });
@@ -150,8 +154,15 @@ describe("createBitrixContact / createBitrixDeal: подтверждение т�
 		dialog = null;
 		updates = [false];
 		await expect(createBitrixDeal(data)).rejects.toThrow();
-		// crm.contact.list (карточки Wazzup нет) → findbycomm ×2 → update
-		expect(fetchMock.mock.calls).toHaveLength(4);
+		expect(
+			fetchMock.mock.calls.map(([url]) => String(url).split("/").at(-1)),
+		).toEqual([
+			"crm.contact.list.json", // Карточки Wazzup нет.
+			"crm.duplicate.findbycomm.json", // Телефон.
+			"crm.duplicate.findbycomm.json", // Email.
+			"crm.contact.get.json",
+			"crm.contact.update.json",
+		]);
 	});
 
 	test.each([true, false])(

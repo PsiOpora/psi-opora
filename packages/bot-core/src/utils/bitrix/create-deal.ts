@@ -109,28 +109,34 @@ async function ensureBitrixContact(data: ContactData): Promise<{
 			// (см. dispatchScenarioOutput) — когда заявка приносит настоящее имя,
 			// заглушку заменяем. Реальное имя чужой карточки не трогаем: клиент
 			// мог написать в боте сокращённое («Катя» вместо «Екатерина Смирнова»).
-			let nameField: { NAME?: string } = {};
-			if (!isPlaceholderContactName(data.name)) {
-				const existing = await bitrixPost<{ NAME?: string } | null>(
-					"crm.contact.get",
-					{ id: contactId },
-					messenger,
-				).catch(() => null);
-				if (existing && isPlaceholderContactName(existing.NAME)) {
-					nameField = { NAME: data.name.trim() };
-				}
-			}
+			const hasRealName = !isPlaceholderContactName(data.name);
+			const email = data.email?.trim();
+			const existing =
+				hasRealName || email
+					? await bitrixPost<{
+							NAME?: string;
+							EMAIL?: Array<{ VALUE?: string }> | null;
+						} | null>("crm.contact.get", { id: contactId }, messenger).catch(
+							() => null,
+						)
+					: null;
+			const addEmail =
+				existing &&
+				email &&
+				!existing.EMAIL?.some(
+					(entry) => entry.VALUE?.trim().toLowerCase() === email.toLowerCase(),
+				);
 			const updateFields = {
 				...messengerLink,
 				...consent,
-				...nameField,
+				...(existing && hasRealName && isPlaceholderContactName(existing.NAME)
+					? { NAME: data.name.trim() }
+					: {}),
 				...(data.phone
 					? { PHONE: [{ VALUE: data.phone, VALUE_TYPE: "WORK" }] }
 					: {}),
-				// Email заявки тоже дополняет карточку: контакт, найденный по
-				// телефону, иначе остаётся без почты, хотя клиент её оставил.
-				...(data.email
-					? { EMAIL: [{ VALUE: data.email, VALUE_TYPE: "WORK" }] }
+				...(addEmail
+					? { EMAIL: [{ VALUE: email, VALUE_TYPE: "WORK" }] }
 					: {}),
 			};
 			if (Object.keys(updateFields).length > 0) {

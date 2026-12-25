@@ -15,7 +15,10 @@ mock.module("./openline", () => ({
 	resolveOpenLineDialog: () => Promise.resolve(null),
 }));
 
-let existingContact: { NAME?: string } | null = { NAME: "Клиент" };
+let existingContact: {
+	NAME?: string;
+	EMAIL?: Array<{ VALUE: string }>;
+} | null = { NAME: "Клиент" };
 const bitrixPost = mock((method: string, _params?: unknown) => {
 	if (method === "crm.contact.list") return Promise.resolve([]);
 	if (method === "crm.duplicate.findbycomm") {
@@ -47,27 +50,35 @@ describe("createBitrixContact: контакт уже есть в CRM (найде
 		existingContact = { NAME: "Клиент" };
 	});
 
-	test("заглушка «Клиент» заменяется настоящим именем из заявки", async () => {
+	test.each(["Клиент", "MAX #123", "Telegram #123"])(
+		"заглушка %s заменяется настоящим именем из заявки",
+		async (name) => {
+			existingContact = { NAME: name, EMAIL: [{ VALUE: "old@example.test" }] };
+			await createBitrixContact({
+				name: "Олеся",
+				phone: "+79990000000",
+				email: "oles@example.test",
+				messenger: "max",
+				telegramUserId: 100,
+				chatId: 100,
+				consentGranted: true,
+			});
+
+			expect(contactUpdate().fields).toMatchObject({
+				NAME: "Олеся",
+				EMAIL: [{ VALUE: "oles@example.test", VALUE_TYPE: "WORK" }],
+			});
+		},
+	);
+
+	test("настоящее имя сохраняется, существующий email не дублируется", async () => {
+		existingContact = {
+			NAME: "Max Mustermann",
+			EMAIL: [{ VALUE: "  Oles@Example.test  " }],
+		};
 		await createBitrixContact({
-			name: "Олеся",
-			phone: "+79990000000",
+			name: "Максим",
 			email: "oles@example.test",
-			messenger: "max",
-			telegramUserId: 100,
-			chatId: 100,
-			consentGranted: true,
-		});
-
-		expect(contactUpdate().fields).toMatchObject({
-			NAME: "Олеся",
-			EMAIL: [{ VALUE: "oles@example.test", VALUE_TYPE: "WORK" }],
-		});
-	});
-
-	test("реальное имя существующей карточки не перезаписывается", async () => {
-		existingContact = { NAME: "Екатерина Смирнова" };
-		await createBitrixContact({
-			name: "Катя",
 			phone: "+79990000000",
 			messenger: "telegram",
 			telegramUserId: 100,
@@ -76,6 +87,18 @@ describe("createBitrixContact: контакт уже есть в CRM (найде
 		});
 
 		expect(contactUpdate().fields).not.toHaveProperty("NAME");
+		expect(contactUpdate().fields).not.toHaveProperty("EMAIL");
+	});
+
+	test("не добавляет email без снимка контакта", async () => {
+		existingContact = null;
+		await createBitrixContact({
+			name: "Клиент",
+			phone: "+79990000000",
+			email: "oles@example.test",
+		});
+
+		expect(contactUpdate().fields).not.toHaveProperty("EMAIL");
 	});
 
 	test("имя-заглушка из заявки не записывается в карточку", async () => {
@@ -89,9 +112,9 @@ describe("createBitrixContact: контакт уже есть в CRM (найде
 		});
 
 		expect(contactUpdate().fields).not.toHaveProperty("NAME");
-		expect(
-			bitrixPost.mock.calls.some((c) => c[0] === "crm.contact.get"),
-		).toBe(false);
+		expect(bitrixPost.mock.calls.some((c) => c[0] === "crm.contact.get")).toBe(
+			false,
+		);
 	});
 
 	test("согласие, данное в боте, отмечается в существующей карточке", async () => {

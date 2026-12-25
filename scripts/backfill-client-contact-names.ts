@@ -18,6 +18,7 @@
 // scripts/ не зарегистрирован как workspace-пакет — pg поднимается из
 // корневых node_modules репозитория (bun складывает туда hoisted-зависимости).
 import pg from "pg";
+import { bitrixPortalKey } from "../packages/config/src/bitrix-portal-key";
 
 const { Pool } = pg;
 
@@ -110,6 +111,11 @@ async function nameFromScenarioAnswer(
 		`select bm.text
 		 from bot_messages bm
 		 where bm.messenger = $1 and bm.user_id = $2 and bm.direction = 'in'
+		   and bm.source = 'scenario' and bm.kind = 'text' and bm.deleted_at is null
+		   and btrim(bm.text) <> ''
+		   and btrim(bm.text) not like '[%]'
+		   and btrim(bm.text) not like '/%'
+		   and lower(btrim(bm.text)) <> 'голосовое сообщение'
 		   and bm.created_at > (
 			   select min(q.created_at) from bot_messages q
 			   where q.messenger = $1 and q.user_id = $2 and q.direction = 'out'
@@ -125,13 +131,14 @@ async function nameFromScenarioAnswer(
 async function nameFromBotHistory(
 	pool: pg.Pool,
 	contact: ContactRow,
+	portalKey: string,
 ): Promise<string | null> {
 	const links = await pool.query<{
 		messenger: string;
 		user_id: string;
 	}>(
-		"select messenger, user_id from bitrix_crm_links where contact_id = $1",
-		[contact.ID],
+		"select messenger, user_id from bitrix_crm_links where contact_id = $1 and portal_key = $2",
+		[contact.ID, portalKey],
 	);
 	for (const link of links.rows) {
 		const name = await nameFromScenarioAnswer(
@@ -145,7 +152,7 @@ async function nameFromBotHistory(
 	// Связка в bitrix_crm_links могла быть перезаписана дублём контакта —
 	// тогда диалог ищем по самому телефону/email, который клиент оставлял
 	// в переписке с ботом.
-	const email = contact.EMAIL?.[0]?.VALUE?.trim();
+	const email = contact.EMAIL?.[0]?.VALUE?.trim().toLowerCase();
 	const phoneDigits = contact.PHONE?.[0]?.VALUE?.replace(/\D/g, "").slice(-10);
 	if (email || phoneDigits) {
 		const dialogs = await pool.query<{
@@ -153,14 +160,19 @@ async function nameFromBotHistory(
 			user_id: string;
 		}>(
 			`select distinct messenger, user_id from bot_messages
-			 where direction = 'in' and (
-			   ($1 <> '' and text ilike '%' || $1 || '%')
+			 where direction = 'in' and kind = 'text' and deleted_at is null and (
+			   ($1 <> '' and exists (
+			     select 1
+			     from regexp_split_to_table(lower(text), '[[:space:]<>()\\[\\],;:"]+') as tokens(email)
+			     where tokens.email = $1
+			   ))
 			   or ($2 <> '' and regexp_replace(coalesce(text, ''), '\\D', '', 'g') like '%' || $2)
 			 )
-			 limit 5`,
+			 limit 2`,
 			[email ?? "", phoneDigits ?? ""],
 		);
-		for (const dialog of dialogs.rows) {
+		const [dialog] = dialogs.rows;
+		if (dialog && dialogs.rows.length === 1) {
 			const name = await nameFromScenarioAnswer(
 				pool,
 				dialog.messenger,
@@ -204,6 +216,7 @@ async function nameFromBotHistory(
 async function main() {
 	const connectionString = process.env.POSTGRES_URL;
 	if (!connectionString) throw new Error("POSTGRES_URL не задан");
+	const portalKey = bitrixPortalKey(webhookBase());
 	const pool = new Pool({ connectionString });
 
 	const contacts = await listBitrix<ContactRow>("crm.contact.list", {
@@ -232,7 +245,7 @@ async function main() {
 			}
 		}
 		if (!name) {
-			name = await nameFromBotHistory(pool, contact);
+			name = await nameFromBotHistory(pool, contact, portalKey);
 			if (name) source = "переписка бота";
 		}
 

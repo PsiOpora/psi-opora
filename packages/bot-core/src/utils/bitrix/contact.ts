@@ -91,7 +91,7 @@ export function isPlaceholderContactName(
 	return (
 		!value ||
 		/^клиент( из бота)?$/i.test(value) ||
-		/^(max|telegram)(:|\s)/i.test(value) ||
+		/^(max|telegram) #\d+$/i.test(value) ||
 		/^без имени$/i.test(value)
 	);
 }
