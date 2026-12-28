@@ -120,6 +120,44 @@ describe("handleStageConsentTrigger", () => {
 		expect(memory.values.get("stage-consent:pending:telegram:12345")).toBe(42);
 	});
 
+	test("использует bitrix_crm_links, когда IM контакта пустое", async () => {
+		const memory = new MemoryRedis();
+		const api = bitrixApi({
+			ID: "9",
+			PHONE: [{ VALUE: "+79990000000" }],
+		});
+		let botTarget: { messenger: string; userId: string } | null = null;
+		let whatsappCalled = false;
+
+		const result = await handleStageConsentTrigger(api, redis(memory), 42, {
+			texts: DEFAULT_SCENARIO_TEXTS,
+			botTargetDeps: {
+				listLinkedTargets: async (contactId) =>
+					contactId === "9"
+						? [{ messenger: "max", userId: "18946171" }]
+						: [],
+			},
+			resolveWhatsapp: async () => whatsappTarget,
+			sendBot: async (messenger, userId) => {
+				botTarget = { messenger, userId };
+				return "external-max-1";
+			},
+			sendWhatsapp: async () => {
+				whatsappCalled = true;
+				return {
+					status: "sent",
+					messenger: "whatsapp-personal",
+					userId: whatsappTarget.jid,
+				} satisfies BotDeliveryResult;
+			},
+		});
+
+		expect(result.action).toBe("sent");
+		expect(botTarget).toEqual({ messenger: "max", userId: "18946171" });
+		expect(whatsappCalled).toBe(false);
+		expect(memory.values.get("stage-consent:pending:max:18946171")).toBe(42);
+	});
+
 	test("без Telegram/MAX-ID уходит в WhatsApp и заранее привязывает pending-сделку", async () => {
 		const memory = new MemoryRedis();
 		const api = bitrixApi({

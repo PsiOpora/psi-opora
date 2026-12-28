@@ -15,6 +15,7 @@ const {
 	canonicalWhatsappJid,
 	extractContactPhone,
 	resolveDirectBotTarget,
+	resolveDirectBotTargetWithCrmLinks,
 	sendReminderWhatsappMessage,
 } = await import("./shared");
 
@@ -60,6 +61,80 @@ describe("resolveDirectBotTarget", () => {
 				{ IM: [{ VALUE_TYPE: "telegram", VALUE: "@username" }] },
 			),
 		).toBeNull();
+	});
+
+	it("использует MAX ID из UF-поля Wazzup, если IM контакта пустое", () => {
+		expect(
+			resolveDirectBotTarget(
+				{ UF_CRM_1779643796551: "326" },
+				{ IM: [], UF_CRM_MAXID_WZ: "18946171" },
+			),
+		).toEqual({ messenger: "max", userId: "18946171" });
+	});
+});
+
+describe("resolveDirectBotTargetWithCrmLinks", () => {
+	it("находит MAX по bitrix_crm_links, когда IM контакта пустое", async () => {
+		const requestedContactIds: string[] = [];
+
+		const target = await resolveDirectBotTargetWithCrmLinks(
+			{ CONTACT_ID: "8256", UF_CRM_1779643796551: "326" },
+			{ IM: [] },
+			{
+				listLinkedTargets: async (contactId) => {
+					requestedContactIds.push(contactId);
+					return [{ messenger: "max", userId: "18946171" }];
+				},
+			},
+		);
+
+		expect(target).toEqual({ messenger: "max", userId: "18946171" });
+		expect(requestedContactIds).toEqual(["8256"]);
+	});
+
+	it("отбрасывает личные каналы и нечисловые ID из bitrix_crm_links", async () => {
+		const target = await resolveDirectBotTargetWithCrmLinks(
+			{ CONTACT_ID: "8256" },
+			{ IM: [] },
+			{
+				listLinkedTargets: async () => [
+					{ messenger: "max-personal", userId: "123" },
+					{ messenger: "max", userId: "@username" },
+					{ messenger: "telegram", userId: "5652886641" },
+				],
+			},
+		);
+
+		expect(target).toEqual({ messenger: "telegram", userId: "5652886641" });
+	});
+
+	it("выбирает мессенджер сделки, если в связках есть и MAX, и Telegram", async () => {
+		const target = await resolveDirectBotTargetWithCrmLinks(
+			{ CONTACT_ID: "8256", UF_CRM_1779643796551: "328" },
+			{ IM: [] },
+			{
+				listLinkedTargets: async () => [
+					{ messenger: "max", userId: "18946171" },
+					{ messenger: "telegram", userId: "5652886641" },
+				],
+			},
+		);
+
+		expect(target).toEqual({ messenger: "telegram", userId: "5652886641" });
+	});
+
+	it("ставит подтверждённую связку выше UF-поля Wazzup", async () => {
+		const target = await resolveDirectBotTargetWithCrmLinks(
+			{ CONTACT_ID: "8256" },
+			{ IM: [], UF_CRM_TELEGRAMID_WZ: "5652886641" },
+			{
+				listLinkedTargets: async () => [
+					{ messenger: "max", userId: "18946171" },
+				],
+			},
+		);
+
+		expect(target).toEqual({ messenger: "max", userId: "18946171" });
 	});
 });
 

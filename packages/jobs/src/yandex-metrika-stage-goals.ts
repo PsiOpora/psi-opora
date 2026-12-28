@@ -13,7 +13,10 @@ import {
 	saveYandexMetrikaDealVisitor,
 	type YandexMetrikaDealVisitor,
 } from "@psi-opora/db/queries";
-import { type ContactIm, listContactBotTargets } from "./contact-bot-targets";
+import {
+	type ContactBotTargetFields,
+	listContactBotTargetsWithCrmLinks,
+} from "./contact-bot-targets";
 
 export interface YandexMetrikaStageGoalsResult {
 	/** Идентификаторы целей Метрики, конверсии по которым отправлены. */
@@ -37,8 +40,9 @@ export interface YandexMetrikaStageGoalsResult {
  *
  * ClientID ищется по порядку: что запомнил бот при создании сделки →
  * пользовательское поле Bitrix (если задано в настройках) → визит, с которым
- * клиент открыл бота (`/start …_ym…`), через IM-поле контакта сделки — так
- * находятся сделки, которые завёл оператор, а не бот. Найденный по контакту
+ * клиент открыл бота (`/start …_ym…`), через IM/UF-поле контакта сделки или
+ * его связку в bitrix_crm_links — так находятся сделки, которые завёл оператор,
+ * а не бот. Найденный по контакту
  * визит закрепляется за сделкой. У сделок без ClientID/yclid конверсию
  * привязать не к чему — они пропускаются.
  */
@@ -138,9 +142,11 @@ async function findContactVisitor(
 ): Promise<YandexMetrikaDealVisitor | null> {
 	const contactId = Number(deal.CONTACT_ID ?? 0);
 	if (!(contactId > 0)) return null;
-	const contact = await api.call<{ IM?: ContactIm[] } | false>(
+	const contact = await api.call<ContactBotTargetFields | false>(
 		"crm.contact.get",
 		{ id: contactId },
 	);
-	return findYandexMetrikaMessengerVisitor(listContactBotTargets(contact));
+	return findYandexMetrikaMessengerVisitor(
+		await listContactBotTargetsWithCrmLinks(contactId, contact),
+	);
 }

@@ -10,14 +10,15 @@ import {
 	stageConsentWhatsappText,
 	toInlineKeyboard,
 } from "@psi-opora/bot-core";
+import type { ContactBotTargetLookupDeps } from "./contact-bot-targets";
 import type { MessengerButton } from "./messenger";
 import { sendMessengerMessage } from "./messenger";
 import {
 	DEAL_CATEGORY_ID,
-	type DirectBotTarget,
 	DEAL_STAGE_IDS,
+	type DirectBotTarget,
 	logReminderMessage,
-	resolveDirectBotTarget,
+	resolveDirectBotTargetWithCrmLinks,
 	resolveWhatsappTarget,
 	sendReminderWhatsappMessageToTarget,
 	type WhatsappTarget,
@@ -30,6 +31,8 @@ const STAGE_ID = DEAL_STAGE_IDS[0];
 interface StageConsentContact {
 	IM?: Array<{ VALUE?: string; VALUE_TYPE?: string }>;
 	PHONE?: Array<{ VALUE?: string }>;
+	UF_CRM_MAXID_WZ?: unknown;
+	UF_CRM_TELEGRAMID_WZ?: unknown;
 }
 
 function sentFlagKey(dealId: number): string {
@@ -74,6 +77,7 @@ async function sendAndLog(
  */
 export interface StageConsentTriggerDeps {
 	texts?: ScenarioTexts;
+	botTargetDeps?: ContactBotTargetLookupDeps;
 	resolveWhatsapp?: typeof resolveWhatsappTarget;
 	sendBot?: typeof sendMessengerMessage;
 	sendWhatsapp?: typeof sendReminderWhatsappMessageToTarget;
@@ -113,7 +117,11 @@ export async function handleStageConsentTrigger(
 			id: contactId,
 		},
 	);
-	const botTarget = resolveDirectBotTarget(deal, contact);
+	const botTarget = await resolveDirectBotTargetWithCrmLinks(
+		deal,
+		contact,
+		deps.botTargetDeps,
+	);
 	let cachedWhatsappTarget: WhatsappTarget | null | undefined;
 	const resolveWhatsapp = async (): Promise<WhatsappTarget | null> => {
 		if (cachedWhatsappTarget !== undefined) return cachedWhatsappTarget;

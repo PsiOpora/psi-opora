@@ -98,6 +98,26 @@ describe("resolveContact telegram-personal history aliases", () => {
 		expect(channel?.historyUserIds).toEqual([canonicalTelegramUserId]);
 	});
 
+	test("добавляет bot-канал MAX из CRM-связей, если IM контакта пустое", async () => {
+		spyOn(queries, "listBitrixCrmLinksByContactIds").mockResolvedValue([
+			{
+				id: "link-max-bot",
+				messenger: "max",
+				userId: "18946171",
+				portalKey: "portal.test",
+				contactId,
+				dealId: null,
+				updatedAt: new Date(),
+			},
+		]);
+
+		const result = await resolveContact(api, "deal", "2001", memberId);
+
+		expect(
+			result.contact?.channels.find((item) => item.messenger === "max"),
+		).toMatchObject({ userId: "18946171", label: "MAX" });
+	});
+
 	test("loadHistory читает и телефонный, и канонический ключ диалога", async () => {
 		const result = await resolveContact(api, "deal", "2001", memberId);
 		const channel = result.contact?.channels.find(
