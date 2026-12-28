@@ -1,6 +1,7 @@
 import type { BitrixApi } from "@psi-opora/bitrix-client";
 import { resolveBitrixPortalKey } from "@psi-opora/bitrix-client";
 import {
+	type BitrixCrmLink,
 	type BotMessage,
 	getWhatsappPersonalAccountByConnector,
 	listBitrixCrmLinksByContactIds,
@@ -397,22 +398,45 @@ function maskPhone(phone: string): string {
 	return `${phone.slice(0, 4)}···${phone.slice(-2)}`;
 }
 
-/** Альтернативные ключи диалога личного канала, уже привязанные к контакту
- * (см. persistWidgetCrmLinks): телефон/username и канонический ID собеседника. */
-async function listPersonalHistoryUserIds(
+async function listContactCrmLinks(
 	memberId: string,
 	contactId: string,
-	messenger: "telegram-personal" | "max-personal",
-): Promise<string[]> {
+): Promise<BitrixCrmLink[]> {
 	try {
 		const portalKey = await resolveBitrixPortalKey(memberId);
-		const links = await listBitrixCrmLinksByContactIds(portalKey, [contactId]);
-		return links
-			.filter((link) => link.messenger === messenger)
-			.map((link) => link.userId);
+		return await listBitrixCrmLinksByContactIds(portalKey, [contactId]);
 	} catch {
 		return [];
 	}
+}
+
+/** Альтернативные ключи диалога личного канала, уже привязанные к контакту
+ * (см. persistWidgetCrmLinks): телефон/username и канонический ID собеседника. */
+function personalHistoryUserIds(
+	links: BitrixCrmLink[],
+	messenger: "telegram-personal" | "max-personal",
+): string[] {
+	return links
+		.filter((link) => link.messenger === messenger)
+		.map((link) => link.userId);
+}
+
+function botCrmLinkTargets(
+	links: BitrixCrmLink[],
+): Array<{ messenger: "telegram" | "max"; userId: string }> {
+	return links
+		.slice()
+		.sort(
+			(a, b) =>
+				new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+		)
+		.flatMap((link) => {
+			const userId = link.userId.trim();
+			return (link.messenger === "telegram" || link.messenger === "max") &&
+				/^\d+$/.test(userId)
+				? [{ messenger: link.messenger, userId }]
+				: [];
+		});
 }
 
 interface PersonalTarget {
@@ -444,8 +468,8 @@ function resolvePersonalTarget(
  * Резолвит ID контакта и его каналы из CRM: для сделки сначала берём
  * привязанный контакт. Каналы двух видов:
  * 1. Боты (Telegram/MAX) — только если контакт уже писал (поле IM
- *    «Мессенджер», UF-поля интеграций игнорируются — менеджер видит и
- *    редактирует именно поле Мессенджер).
+ *    «Мессенджер» или связка в bitrix_crm_links; UF-поля интеграций
+ *    используются лишь как источник уже известного числового ID).
  * 2. Личные номера Telegram (packages/tg-userbot) — доступны для «написать
  *    первым», независимо от того, писал ли клиент раньше. Адресуем по
  *    первому, что нашлось у контакта: телефон (client.resolvePhoneNumber) →
@@ -514,6 +538,22 @@ export async function resolveContact(
 	const maxId = findMaxId(contact, messengerFields.max);
 	if (maxId) channels.push({ messenger: "max", userId: maxId, label: "MAX" });
 
+	const crmLinks = memberId
+		? await listContactCrmLinks(memberId, contactId)
+		: [];
+	if (memberId) {
+		for (const target of botCrmLinkTargets(crmLinks)) {
+			if (channels.some((channel) => channel.messenger === target.messenger)) {
+				continue;
+			}
+			channels.push({
+				messenger: target.messenger,
+				userId: target.userId,
+				label: target.messenger === "max" ? "MAX" : "Telegram",
+			});
+		}
+	}
+
 	const phone = getContactPhone(contact);
 	if (memberId) {
 		const personalAccounts = await listTelegramPersonalAccounts(memberId).catch(
@@ -529,9 +569,8 @@ export async function resolveContact(
 				messengerFields,
 			);
 			if (personalTarget) {
-				const historyUserIds = await listPersonalHistoryUserIds(
-					memberId,
-					contactId,
+				const historyUserIds = personalHistoryUserIds(
+					crmLinks,
 					"telegram-personal",
 				);
 				for (const account of connectedAccounts) {
@@ -574,11 +613,7 @@ export async function resolveContact(
 				await listMaxPersonalAccounts(memberId).catch(() => [])
 			).filter((a) => a.status === "connected");
 			if (maxAccounts.length) {
-				const chatIds = await listPersonalHistoryUserIds(
-					memberId,
-					contactId,
-					"max-personal",
-				);
+				const chatIds = personalHistoryUserIds(crmLinks, "max-personal");
 				for (const account of maxAccounts) {
 					channels.push({
 						messenger: "max-personal",

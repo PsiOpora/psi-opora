@@ -6,9 +6,11 @@ import {
 	wahaSendText,
 } from "@psi-opora/waha";
 import {
-	type ContactIm,
+	type ContactBotTargetFields,
+	type ContactBotTargetLookupDeps,
 	type DirectBotTarget,
 	listContactBotTargets,
+	listContactBotTargetsWithCrmLinks,
 } from "../contact-bot-targets";
 import { type Messenger, sendMessengerMessage } from "../messenger";
 
@@ -128,16 +130,35 @@ export type BotDeliveryResult =
 	| { status: "skipped" | "error"; reason: string };
 
 /**
- * Находит ID пользователя нашего бота в IM-поле контакта. Сначала учитывает
+ * Находит ID пользователя нашего бота в полях контакта. Сначала учитывает
  * выбранный в сделке мессенджер, затем использует любой валидный Telegram/MAX
  * ID контакта (см. listContactBotTargets).
  */
 export function resolveDirectBotTarget(
 	deal: Record<string, unknown>,
-	contact: { IM?: ContactIm[] } | false,
+	contact: ContactBotTargetFields | false,
 ): DirectBotTarget | null {
 	const preferred = MESSENGER_BOT_MAP[String(deal[MESSENGER_FIELD] ?? "")];
 	const targets = listContactBotTargets(contact);
+
+	return (
+		targets.find((target) => target.messenger === preferred) ??
+		targets[0] ??
+		null
+	);
+}
+
+export async function resolveDirectBotTargetWithCrmLinks(
+	deal: Record<string, unknown>,
+	contact: ContactBotTargetFields | false,
+	deps: ContactBotTargetLookupDeps = {},
+): Promise<DirectBotTarget | null> {
+	const preferred = MESSENGER_BOT_MAP[String(deal[MESSENGER_FIELD] ?? "")];
+	const targets = await listContactBotTargetsWithCrmLinks(
+		extractClientContactId(deal),
+		contact,
+		deps,
+	);
 
 	return (
 		targets.find((target) => target.messenger === preferred) ??
@@ -216,10 +237,15 @@ export async function logReminderMessage(params: {
 /** Отправляет уведомление напрямую через нашего Telegram/MAX-бота. */
 export async function sendReminderBotMessage(
 	deal: Record<string, unknown>,
-	contact: { IM?: ContactIm[] } | false,
+	contact: ContactBotTargetFields | false,
 	message: string,
+	botTargetDeps: ContactBotTargetLookupDeps = {},
 ): Promise<BotDeliveryResult> {
-	const target = resolveDirectBotTarget(deal, contact);
+	const target = await resolveDirectBotTargetWithCrmLinks(
+		deal,
+		contact,
+		botTargetDeps,
+	);
 	if (!target) {
 		return { status: "skipped", reason: "bot_target_not_found" };
 	}
