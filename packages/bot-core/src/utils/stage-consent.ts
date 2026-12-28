@@ -11,9 +11,9 @@
  * отдельными сообщениями) — новым сделкам такие сообщения не уходят.
  *
  * Сделка, которой адресован клик, передаётся в callback_data и одновременно
- * хранится в Redis по ключу мессенджер+userId. Обработчик принимает клик только
- * когда оба идентификатора совпадают — кнопка от старой сделки не может
- * записать согласие в новую.
+ * хранится в Redis среди ожидающих сделок мессенджера+userId. Обработчик
+ * принимает клик только когда эта сделка всё ещё ожидается — кнопка от
+ * старой или чужой сделки не может записать согласие в новую.
  */
 
 import type { ScenarioTexts } from "../scenario/texts";
@@ -126,8 +126,15 @@ export const CONSENT_ADS_DECLINED_FIELD = "UF_CRM_CONSENT_ADS_DECLINED_DT";
 
 const PENDING_TTL_SECONDS = 30 * 24 * 60 * 60;
 
-function pendingDealKey(messenger: string, userId: number | string): string {
+function legacyPendingDealKey(
+	messenger: string,
+	userId: number | string,
+): string {
 	return `stage-consent:pending:${messenger}:${userId}`;
+}
+
+function pendingDealsKey(messenger: string, userId: number | string): string {
+	return `stage-consent:pending-deals:${messenger}:${userId}`;
 }
 
 const REMOVE_PENDING_DEAL_SCRIPT = `
@@ -137,30 +144,36 @@ end
 return 0
 `;
 
-/** Запоминает сделку, которой адресованы сообщения-триггеры — до этого
- * момента для пользователя не было активного запроса согласия этой стадии. */
-export async function setPendingStageDeal(
+function validPendingDealId(value: unknown): number | null {
+	const dealId = Number(value);
+	return Number.isInteger(dealId) && dealId > 0 ? dealId : null;
+}
+
+async function listPendingStageDeals(
 	redis: RedisClient,
 	messenger: string,
 	userId: number | string,
-	dealId: number,
-): Promise<void> {
-	await redis.set(pendingDealKey(messenger, userId), dealId, {
-		ex: PENDING_TTL_SECONDS,
-	});
+): Promise<number[]> {
+	const values = await redis.smembers<unknown>(
+		pendingDealsKey(messenger, userId),
+	);
+	return values
+		.map(validPendingDealId)
+		.filter((dealId): dealId is number => dealId !== null);
 }
 
-export async function getPendingStageDeal(
+async function getLegacyPendingStageDeal(
 	redis: RedisClient,
 	messenger: string,
 	userId: number | string,
 ): Promise<number | null> {
-	const value = await redis.get<number>(pendingDealKey(messenger, userId));
-	return value && value > 0 ? value : null;
+	const value = await redis.get<number>(
+		legacyPendingDealKey(messenger, userId),
+	);
+	return validPendingDealId(value);
 }
 
-/** Удаляет только ожидаемую сделку, не затрагивая более новую привязку. */
-export async function removePendingStageDeal(
+async function removeLegacyPendingStageDeal(
 	redis: RedisClient,
 	messenger: string,
 	userId: number | string,
@@ -168,10 +181,89 @@ export async function removePendingStageDeal(
 ): Promise<boolean> {
 	const removed = await redis.eval(
 		REMOVE_PENDING_DEAL_SCRIPT,
-		[pendingDealKey(messenger, userId)],
+		[legacyPendingDealKey(messenger, userId)],
 		[dealId],
 	);
 	return Number(removed) === 1;
+}
+
+async function hasPendingStageDeal(
+	redis: RedisClient,
+	messenger: string,
+	userId: number | string,
+	dealId: number,
+): Promise<boolean> {
+	const pending = await listPendingStageDeals(redis, messenger, userId);
+	if (pending.includes(dealId)) return true;
+	return (await getLegacyPendingStageDeal(redis, messenger, userId)) === dealId;
+}
+
+/** Запоминает сделку, которой адресовано сообщение-триггер. У одного
+ * пользователя может быть несколько открытых сделок, поэтому ожидания
+ * хранятся независимо; legacy-ключ с последней сделкой оставлен для
+ * совместимости на время rolling deploy. */
+export async function setPendingStageDeal(
+	redis: RedisClient,
+	messenger: string,
+	userId: number | string,
+	dealId: number,
+): Promise<void> {
+	try {
+		await redis.sadd(pendingDealsKey(messenger, userId), dealId);
+		await redis.expire(pendingDealsKey(messenger, userId), PENDING_TTL_SECONDS);
+		await redis.set(legacyPendingDealKey(messenger, userId), dealId, {
+			ex: PENDING_TTL_SECONDS,
+		});
+	} catch (error) {
+		// Иначе частично записанное ожидание может принять согласие за сообщение,
+		// которое после ошибки Redis так и не было отправлено.
+		await Promise.allSettled([
+			redis.srem(pendingDealsKey(messenger, userId), dealId),
+			removeLegacyPendingStageDeal(redis, messenger, userId, dealId),
+		]);
+		throw error;
+	}
+}
+
+/** Последняя ожидающая сделка — используется только для текстового согласия
+ * в каналах без кнопок, где клиент не может указать dealId явно. */
+export async function getPendingStageDeal(
+	redis: RedisClient,
+	messenger: string,
+	userId: number | string,
+): Promise<number | null> {
+	const pending = await listPendingStageDeals(redis, messenger, userId);
+	const legacy = await getLegacyPendingStageDeal(redis, messenger, userId);
+	if (legacy && pending.includes(legacy)) return legacy;
+	return pending[0] ?? legacy;
+}
+
+/** Удаляет только ожидаемую сделку, не затрагивая другие ожидания этого же
+ * пользователя и не затирая более новую legacy-привязку. */
+export async function removePendingStageDeal(
+	redis: RedisClient,
+	messenger: string,
+	userId: number | string,
+	dealId: number,
+): Promise<boolean> {
+	const removedFromSet =
+		Number(await redis.srem(pendingDealsKey(messenger, userId), dealId)) > 0;
+	if (!removedFromSet) {
+		return removeLegacyPendingStageDeal(redis, messenger, userId, dealId);
+	}
+
+	if ((await getLegacyPendingStageDeal(redis, messenger, userId)) !== dealId) {
+		return true;
+	}
+	const [fallback] = await listPendingStageDeals(redis, messenger, userId);
+	if (fallback) {
+		await redis.set(legacyPendingDealKey(messenger, userId), fallback, {
+			ex: PENDING_TTL_SECONDS,
+		});
+	} else {
+		await removeLegacyPendingStageDeal(redis, messenger, userId, dealId);
+	}
+	return true;
 }
 
 /** Пишет дату/время согласия в сделку — без ручного заполнения оператором. */
@@ -285,8 +377,9 @@ export async function handleStageConsentClick(
 	action: StageConsentAction,
 	texts: ScenarioTexts,
 ): Promise<StageConsentClickResult | null> {
-	const pendingDealId = await getPendingStageDeal(redis, messenger, userId);
-	if (pendingDealId !== dealId) return null;
+	if (!(await hasPendingStageDeal(redis, messenger, userId, dealId))) {
+		return null;
+	}
 
 	// Единая кнопка «Согласен» — пишет оба согласия одним нажатием. Если одно из
 	// них уже было записано (например, раньше нажали старую кнопку оферты),

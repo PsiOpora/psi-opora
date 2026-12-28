@@ -10,6 +10,7 @@ import {
 	handleStageConsentTextReply,
 	isStageConsentAffirmativeText,
 	parseStageConsentPayload,
+	removePendingStageDeal,
 	setPendingStageDeal,
 	stageConsentWhatsappText,
 	toInlineKeyboard,
@@ -146,6 +147,47 @@ describe("stage consent", () => {
 
 		expect(result).toBeNull();
 		expect(memory.outbox).toHaveLength(0);
+	});
+
+	test("хранит независимые ожидания согласия для нескольких сделок", async () => {
+		const memory = new MemoryRedis();
+		await setPendingStageDeal(redis(memory), "max", 7, 42);
+		await setPendingStageDeal(redis(memory), "max", 7, 43);
+
+		const result = await handleStageConsentClick(
+			redis(memory),
+			"max",
+			7,
+			42,
+			"stage_consent_agree",
+			DEFAULT_SCENARIO_TEXTS,
+		);
+
+		expect(result?.replyText).toBe(DEFAULT_SCENARIO_TEXTS.stage_consent_agreed);
+		expect(memory.outbox).toEqual([
+			expect.objectContaining({ dealId: 42, field: CONSENT_OFFER_FIELD }),
+			expect.objectContaining({ dealId: 42, field: CONSENT_ADS_FIELD }),
+		]);
+		expect(await getPendingStageDeal(redis(memory), "max", 7)).toBe(43);
+	});
+
+	test("удаление неудачного второго ожидания сохраняет первое", async () => {
+		const memory = new MemoryRedis();
+		await setPendingStageDeal(redis(memory), "max", 7, 42);
+		await setPendingStageDeal(redis(memory), "max", 7, 43);
+
+		await removePendingStageDeal(redis(memory), "max", 7, 43);
+
+		expect(await getPendingStageDeal(redis(memory), "max", 7)).toBe(42);
+		const result = await handleStageConsentClick(
+			redis(memory),
+			"max",
+			7,
+			42,
+			"stage_consent_agree",
+			DEFAULT_SCENARIO_TEXTS,
+		);
+		expect(result?.replyText).toBe(DEFAULT_SCENARIO_TEXTS.stage_consent_agreed);
 	});
 
 	test("сохраняет оба согласия в outbox и удаляет завершённую привязку", async () => {

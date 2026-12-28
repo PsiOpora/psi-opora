@@ -4,10 +4,7 @@ import type { Messenger } from "@psi-opora/jobs";
  * (packages/tg-userbot, packages/waha, packages/max-userbot), а не боты:
  * доступны по номеру телефона контакта даже без предыдущей переписки. */
 export type WidgetMessenger =
-	| Messenger
-	| "telegram-personal"
-	| "whatsapp-personal"
-	| "max-personal";
+	Messenger | "telegram-personal" | "whatsapp-personal" | "max-personal";
 
 export interface WidgetChannel {
 	messenger: WidgetMessenger;
@@ -37,6 +34,10 @@ export interface WidgetChannel {
 	 * номера; на одной lineId может быть несколько номеров, connectorId
 	 * однозначно выбирает нужный. */
 	connectorId?: string;
+	/** Канал бота найден только по уже сохранённой CRM-связи, без
+	 * независимого подтверждения в IM/UF карточки. Такая отправка не должна
+	 * перезаписывать связь, если её уже перенесли на другую карточку. */
+	fromCrmLink?: boolean;
 	/** Подпись кнопки канала — для личных номеров включает номер
 	 * (может быть несколько личных номеров на портал). */
 	label: string;

@@ -71,6 +71,21 @@ describe("resolveDirectBotTarget", () => {
 			),
 		).toEqual({ messenger: "max", userId: "18946171" });
 	});
+
+	it("принимает массив значений Wazzup и пропускает некорректные типы", () => {
+		expect(
+			resolveDirectBotTarget(
+				{ UF_CRM_1779643796551: "326" },
+				{ IM: [], UF_CRM_MAXID_WZ: ["not-a-number", 18946171] },
+			),
+		).toEqual({ messenger: "max", userId: "18946171" });
+		expect(
+			resolveDirectBotTarget(
+				{ UF_CRM_1779643796551: "326" },
+				{ IM: [], UF_CRM_MAXID_WZ: { value: "18946171" } },
+			),
+		).toBeNull();
+	});
 });
 
 describe("resolveDirectBotTargetWithCrmLinks", () => {

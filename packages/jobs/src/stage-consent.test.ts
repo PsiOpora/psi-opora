@@ -10,6 +10,7 @@ const { handleStageConsentTrigger } = await import("./stage-consent");
 
 class MemoryRedis {
 	values = new Map<string, unknown>();
+	sets = new Map<string, Set<unknown>>();
 
 	async get<T>(key: string): Promise<T | null> {
 		return (this.values.get(key) as T | undefined) ?? null;
@@ -29,6 +30,30 @@ class MemoryRedis {
 		let deleted = 0;
 		for (const key of keys) deleted += Number(this.values.delete(key));
 		return deleted;
+	}
+
+	async sadd(key: string, ...members: unknown[]): Promise<number> {
+		const set = this.sets.get(key) ?? new Set();
+		const before = set.size;
+		for (const member of members) set.add(member);
+		this.sets.set(key, set);
+		return set.size - before;
+	}
+
+	async srem(key: string, ...members: unknown[]): Promise<number> {
+		const set = this.sets.get(key);
+		if (!set) return 0;
+		let removed = 0;
+		for (const member of members) removed += Number(set.delete(member));
+		return removed;
+	}
+
+	async smembers<T>(key: string): Promise<T[]> {
+		return [...(this.sets.get(key) ?? [])] as T[];
+	}
+
+	async expire(): Promise<number> {
+		return 1;
 	}
 
 	async eval(
@@ -133,9 +158,7 @@ describe("handleStageConsentTrigger", () => {
 			texts: DEFAULT_SCENARIO_TEXTS,
 			botTargetDeps: {
 				listLinkedTargets: async (contactId) =>
-					contactId === "9"
-						? [{ messenger: "max", userId: "18946171" }]
-						: [],
+					contactId === "9" ? [{ messenger: "max", userId: "18946171" }] : [],
 			},
 			resolveWhatsapp: async () => whatsappTarget,
 			sendBot: async (messenger, userId) => {

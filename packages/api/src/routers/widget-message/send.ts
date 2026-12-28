@@ -202,14 +202,19 @@ export async function sendWidgetMessage(
 	// сохраняем и его как второй ключ, чтобы будущий входящий диалог
 	// автоматически открыл тот же контакт.
 	try {
-		await persistWidgetCrmLinks({
-			portalKey: await resolveBitrixPortalKey(context.memberId),
-			messenger: channel.messenger,
-			userId: channel.userId,
-			contactId: contact.contactId,
-			canonicalTelegramUserId,
-			canonicalMaxChatId,
-		});
+		// Если канал сам найден только через bitrix_crm_links, перезаписывать
+		// её не нужно: успешная доставка подтверждает адрес, но не даёт права
+		// вернуть связь на карточку, если её уже перенесли на другую.
+		if (!channel.fromCrmLink) {
+			await persistWidgetCrmLinks({
+				portalKey: await resolveBitrixPortalKey(context.memberId),
+				messenger: channel.messenger,
+				userId: channel.userId,
+				contactId: contact.contactId,
+				canonicalTelegramUserId,
+				canonicalMaxChatId,
+			});
+		}
 	} catch (err) {
 		console.error(
 			`[widget] не удалось сохранить CRM-связь: ${(err as Error).message}`,

@@ -115,7 +115,11 @@ describe("resolveContact telegram-personal history aliases", () => {
 
 		expect(
 			result.contact?.channels.find((item) => item.messenger === "max"),
-		).toMatchObject({ userId: "18946171", label: "MAX" });
+		).toMatchObject({
+			userId: "18946171",
+			fromCrmLink: true,
+			label: "MAX",
+		});
 	});
 
 	test("loadHistory читает и телефонный, и канонический ключ диалога", async () => {

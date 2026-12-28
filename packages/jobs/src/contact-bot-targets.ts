@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { Messenger } from "./messenger";
 
 export interface ContactIm {
@@ -15,6 +16,12 @@ export interface ContactBotTargetFields {
 	UF_CRM_MAXID_WZ?: unknown;
 	UF_CRM_TELEGRAMID_WZ?: unknown;
 }
+
+const wazzupFieldValueSchema = z.union([
+	z.string(),
+	z.number(),
+	z.array(z.union([z.string(), z.number()])),
+]);
 
 function messengerFromImType(raw: unknown): Messenger | null {
 	const type = String(raw ?? "")
@@ -54,10 +61,13 @@ function listWazzupBotTargets(
 			["telegram", "UF_CRM_TELEGRAMID_WZ"],
 		] as const
 	).flatMap(([messenger, field]): DirectBotTarget[] => {
-		const raw = contact ? contact[field] : undefined;
-		const values = Array.isArray(raw) ? raw : [raw];
+		const parsed = wazzupFieldValueSchema.safeParse(
+			contact ? contact[field] : undefined,
+		);
+		if (!parsed.success) return [];
+		const values = Array.isArray(parsed.data) ? parsed.data : [parsed.data];
 		return values
-			.map((value) => String(value ?? "").trim())
+			.map((value) => String(value).trim())
 			.filter((userId) => /^\d+$/.test(userId))
 			.map((userId) => ({ messenger, userId }));
 	});

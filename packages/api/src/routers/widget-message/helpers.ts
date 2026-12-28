@@ -549,6 +549,7 @@ export async function resolveContact(
 			channels.push({
 				messenger: target.messenger,
 				userId: target.userId,
+				fromCrmLink: true,
 				label: target.messenger === "max" ? "MAX" : "Telegram",
 			});
 		}
